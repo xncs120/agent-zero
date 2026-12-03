@@ -1,0 +1,1 @@
+ap_empty apple_gold arts attack bond buster close connection_lost drops friend_request menu no_thanks ok quick repeat_quest resist result retry skill_confirm start_quest stunned support_friend support_screen weak 

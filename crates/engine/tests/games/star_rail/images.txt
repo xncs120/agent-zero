@@ -1,0 +1,1 @@
+auto_off battle_lost challenge fight_again leave month_card power_empty reconnect speed_1x start_challenge victory 

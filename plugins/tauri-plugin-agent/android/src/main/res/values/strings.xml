@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="runner_label">AgentZero</string>
+    <string name="runner_summary">Plays your game scripts</string>
+    <string name="runner_description">Shows a floating button over your game. When you press it, AgentZero takes screenshots and taps the screen for you. It asks Android which app is in front, so it never taps in the wrong one. It does not read what is written in other apps, and nothing leaves your phone.</string>
+</resources>

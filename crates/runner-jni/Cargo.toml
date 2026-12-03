@@ -1,0 +1,15 @@
+[package]
+name = "runner-jni"
+version.workspace = true
+edition.workspace = true
+description = "Lets the Android service call the engine. Contains no Tauri code."
+
+[lib]
+name = "runner_jni"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+engine = { path = "../engine" }
+jni = "0.21.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

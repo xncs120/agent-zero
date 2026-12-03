@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "phone",
+  "description": "Lets the pages hear the running script on the phone",
+  "windows": ["main"],
+  "platforms": ["android"],
+  "permissions": ["agent:allow-registerListener", "agent:allow-removeListener"]
+}

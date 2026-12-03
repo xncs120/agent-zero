@@ -1,0 +1,15 @@
+[package]
+name = "engine"
+version.workspace = true
+edition.workspace = true
+description = "Finds images on a game's screen. No platform code and no knowledge of any game."
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+realfft = "3.5"
+rhai = "1.27"
+rustfft = "6.4"
+saphyr = "0.3.4"
+saphyr-parser = "0.3.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

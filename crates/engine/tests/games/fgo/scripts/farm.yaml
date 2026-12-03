@@ -1,0 +1,23 @@
+name: Farm a quest
+ask:
+  runs: { type: number, default: 5, title: How many runs? }
+
+steps:
+  - repeat: runs
+    do:
+      - tap: start_quest
+      - tap: support_friend
+        timeout: 30
+      - wait_for: attack
+        timeout: 60
+      - tap: skill[1][3]
+      - tap: attack
+      - pick: 3                 # tap the three best cards
+        from: card
+        best: [[weak, buster], weak, buster, arts, quick]
+        skip: [stunned, resist]
+      - wait_for: result
+        timeout: 180
+      - tap: next
+      - tap: repeat_quest
+        timeout: 30

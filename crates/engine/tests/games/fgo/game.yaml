@@ -1,0 +1,30 @@
+format: 1
+name: Fate/Grand Order
+screen: 1280x720                # all numbers below are for this size
+
+run_on:
+  phone: { app: com.aniplex.fategrandorder.en }
+
+points:                         # measured from an edge, so wider screens work
+  skill:                        # skill[servant][number]
+    - [{ left: 70, bottom: 145 }, { left: 165, bottom: 145 }, { left: 260, bottom: 145 }]
+    - [{ left: 390, bottom: 145 }, { left: 485, bottom: 145 }, { left: 580, bottom: 145 }]
+    - [{ left: 705, bottom: 145 }, { left: 800, bottom: 145 }, { left: 895, bottom: 145 }]
+  skill_target: [{ center: -320, middle: 50 }, { center: 0, middle: 50 }, { center: 320, middle: 50 }]
+  np_card: [{ center: -230, top: 220 }, { center: 0, top: 220 }, { center: 230, top: 220 }]
+  quest: { right: 330, top: 150 }
+  next: { center: 0, bottom: 40 }
+
+areas:
+  wave_number: { right: 420, top: 10, width: 40, height: 30 }
+  card:
+    - { left: 60, bottom: 330, width: 210, height: 300 }
+    - { left: 310, bottom: 330, width: 210, height: 300 }
+    - { left: 560, bottom: 330, width: 210, height: 300 }
+    - { left: 810, bottom: 330, width: 210, height: 300 }
+    - { left: 1060, bottom: 330, width: 210, height: 300 }
+  support_list: { left: 40, top: 180, width: 1200, height: 500 }
+
+always:                         # checked all the time, in every script
+  - see: connection_lost
+    tap: retry

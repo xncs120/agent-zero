@@ -1,0 +1,14 @@
+name: Repeat a battle
+ask:
+  battles: { type: number, default: 6, title: How many battles? }
+
+# Auto battle, speed and popups are handled by the rules under 'always' in game.yaml.
+steps:
+  - tap: challenge
+  - tap: start_challenge
+  - repeat: =battles - 1
+    tap: fight_again
+    timeout: 300                # a battle takes a few minutes
+  - tap: leave
+    timeout: 300
+  - stop: Finished

@@ -1,0 +1,25 @@
+[package]
+name = "agent-zero"
+version.workspace = true
+edition.workspace = true
+description = "Scripting for turn-based games"
+
+[lib]
+# The _lib suffix keeps the name different from the program's, which Windows needs.
+name = "agent_zero_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+engine = { path = "../crates/engine" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+
+[target.'cfg(windows)'.dependencies]
+screen-win = { path = "../crates/screen-win" }
+
+[target.'cfg(target_os = "android")'.dependencies]
+tauri-plugin-agent = { path = "../plugins/tauri-plugin-agent" }

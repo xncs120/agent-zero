@@ -1,0 +1,20 @@
+format: 1
+name: Honkai Star Rail
+screen: 1920x1080
+
+run_on:
+  pc: { exe: StarRail.exe, click: normal }
+
+always:
+  - see: reconnect
+    tap: reconnect
+  - see: month_card
+    tap: month_card
+  - see: auto_off               # auto battle got switched off: switch it on again
+    key: v
+  - see: speed_1x
+    tap: speed_1x
+  - see: power_empty
+    stop: Out of power
+  - see: battle_lost
+    stop: Lost a battle

@@ -1,0 +1,12 @@
+format: 1
+name: Tower (made-up test game)
+screen: 1280x720
+run_on:
+  pc: { exe: tower.exe }
+points:
+  basic: [{ left: 200, bottom: 80 }, { left: 400, bottom: 80 }]
+  next_room: { center: 0, middle: 0 }
+areas:
+  enemy: [{ left: 760, top: 200, width: 150, height: 200 }, { left: 930, top: 200, width: 150, height: 200 }, { left: 1100, top: 200, width: 150, height: 200 }]
+  hero_skill: [{ left: 200, bottom: 200, width: 90, height: 90 }, { left: 400, bottom: 200, width: 90, height: 90 }]
+  reward: [{ left: 300, top: 300, width: 250, height: 350 }, { left: 650, top: 300, width: 250, height: 350 }, { left: 1000, top: 300, width: 250, height: 350 }]
