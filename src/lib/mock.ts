@@ -152,6 +152,17 @@ export const mock: Backend = {
     files[g][f] = text;
     return f;
   },
+  async renameScript(g, f, to) {
+    const t = to.trim().endsWith(".yaml") ? to.trim() : `${to.trim()}.yaml`;
+    if (!/^[A-Za-z0-9_.-]+\.yaml$/.test(t) || t.startsWith(".")) throw "Use letters, digits, - and _ for the file name.";
+    if (t === f) return t;
+    if (t === "game.yaml" || files[g][t] !== undefined) throw `There is already a script called '${t}'.`;
+    files[g][t] = files[g][f];
+    delete files[g][f];
+    const from = f.replace(/\.yaml$/, ""), name = t.replace(/\.yaml$/, "");
+    for (const k of Object.keys(files[g])) files[g][k] = files[g][k].replace(new RegExp(`^(\\s*-?\\s*run:\\s*)${from}\\b`, "gm"), `$1${name}`);
+    return t;
+  },
   async deleteScript(g, f) {
     delete files[g][f];
   },

@@ -165,6 +165,8 @@ export interface Backend {
 
   listScripts(game: string): Promise<ScriptInfo[]>;
   addScript(game: string, name: string, text: string): Promise<string>;
+  /** Gives a script another file name and fixes the `run:` steps that use it. Returns the new file name. */
+  renameScript(game: string, file: string, to: string): Promise<string>;
   deleteScript(game: string, file: string): Promise<void>;
   checkScript(game: string, file: string, text: string): Promise<Problem[]>;
   vocabulary(game: string): Promise<Vocabulary>;
@@ -209,6 +211,7 @@ const real: Backend = {
   writeFile: (game, file, text, version) => invoke("write_file", { game, file, text, version }),
   listScripts: (game) => invoke("list_scripts", { game }),
   addScript: (game, name, text) => invoke("add_script", { game, name, text }),
+  renameScript: (game, file, to) => invoke("rename_script", { game, file, to }),
   deleteScript: (game, file) => invoke("delete_script", { game, file }),
   checkScript: (game, file, text) => invoke("check_script", { game, file, text }),
   vocabulary: (game) => invoke("vocabulary", { game }),

@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { Copy, FileCode, Image, Play, Plus, Trash2 } from "lucide-vue-next";
+import { Copy, FileCode, Image, Pencil, Play, Plus, Trash2 } from "lucide-vue-next";
 import { computed, onMounted, ref, shallowRef, watch } from "vue";
 import { useRouter } from "vue-router";
 import ConfirmBox from "../components/ConfirmBox.vue";
 import ModalBox from "../components/ModalBox.vue";
+import RenameDialog from "../components/RenameDialog.vue";
 import RunDialog from "../components/RunDialog.vue";
 import { errorText, onPc, useBackend, when } from "../lib/app";
 import type { GameInfo, ScriptInfo } from "../lib/backend";
@@ -22,6 +23,8 @@ const adding = ref(false);
 const newName = ref("");
 const asking = shallowRef<ScriptInfo | null>(null);
 const deleting = shallowRef<ScriptInfo | null>(null);
+const renaming = shallowRef<ScriptInfo | null>(null);
+const renameProblem = ref("");
 const images = shallowRef<string[]>([]);
 
 const busy = computed(() => run.current.value !== null);
@@ -63,6 +66,24 @@ async function duplicate(s: ScriptInfo) {
     await b.addScript(props.game, `${s.name} copy`, doc.errors.length ? text : docText(doc));
     await refresh();
   });
+}
+async function rename(name: string, to: string) {
+  const s = renaming.value!;
+  renameProblem.value = "";
+  try {
+    if (name !== s.name) {
+      const f = await b.readFile(props.game, s.file);
+      const { doc } = openDoc(f.text);
+      if (doc.errors.length) throw "The script's YAML can't be read, so its name can't be changed. Fix it in the editor first.";
+      doc.set("name", name);
+      await b.writeFile(props.game, s.file, docText(doc), f.version);
+    }
+    if (to !== s.file) await b.renameScript(props.game, s.file, to);
+    renaming.value = null;
+    await refresh();
+  } catch (e) {
+    renameProblem.value = errorText(e);
+  }
 }
 async function remove() {
   const s = deleting.value!;
@@ -118,6 +139,7 @@ watch(() => props.game, refresh);
           <button class="main icon" :disabled="busy || s.problems > 0 || !(onPc() ? info?.pc : info?.phone)" title="Run" aria-label="Run" @click="start(s)"><Play /></button>
         </div>
         <div class="row">
+          <button class="icon" title="Rename" aria-label="Rename" @click="(renaming = s), (renameProblem = '')"><Pencil /></button>
           <button class="icon" title="Duplicate" aria-label="Duplicate" @click="duplicate(s)"><Copy /></button>
           <button class="icon danger" title="Delete" aria-label="Delete" @click="deleting = s"><Trash2 /></button>
         </div>
@@ -133,6 +155,7 @@ watch(() => props.game, refresh);
         <button class="main" :disabled="!newName.trim()" @click="add">Create</button>
       </template>
     </ModalBox>
+    <RenameDialog v-if="renaming" :name="renaming.name" :file="renaming.file" :problem="renameProblem" @close="renaming = null" @save="rename" />
     <RunDialog v-if="asking" :name="asking.name" :asks="asking.asks" :images="images" @close="asking = null" @run="answered" />
     <ConfirmBox v-if="deleting" title="Delete this script?" :text="`${deleting.name} moves to the trash folder inside Agent Zero's folder.`" action="Delete" @close="deleting = null" @yes="remove" />
   </div>

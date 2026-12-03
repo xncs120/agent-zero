@@ -97,6 +97,11 @@ async fn add_script(app: AppHandle, game: String, name: String, text: String) ->
 }
 
 #[tauri::command]
+async fn rename_script(app: AppHandle, game: String, file: String, to: String) -> Result<String, String> {
+    with(app, move |l| l.rename_script(&game, &file, &to)).await
+}
+
+#[tauri::command]
 async fn delete_script(app: AppHandle, game: String, file: String) -> Result<(), String> {
     with(app, move |l| l.delete_script(&game, &file)).await
 }
@@ -167,7 +172,8 @@ fn to_work(width: u32, height: u32, rect: Rect) -> (Rect, u32, u32) {
 macro_rules! handlers {
     ($($more:path),* $(,)?) => {
         tauri::generate_handler![
-            app_info, open_folder, list_games, add_game, delete_game, read_file, write_file, list_scripts, add_script, delete_script, check_script,
+            app_info, open_folder, list_games, add_game, delete_game, read_file, write_file, list_scripts, add_script, rename_script,
+            delete_script, check_script,
             vocabulary, list_images, read_image, read_source, save_image, delete_image, list_shots, read_shot, delete_shot, to_work, $($more),*
         ]
     };

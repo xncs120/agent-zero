@@ -283,6 +283,41 @@ impl Library {
         Ok(file)
     }
 
+    /// Gives a script another file name, and points `run:` steps in the other scripts at it.
+    /// `to` may leave out ".yaml". Returns the new file name.
+    pub fn rename_script(&self, id: &str, from: &str, to: &str) -> Res<String> {
+        let to = to.trim();
+        let to = if to.ends_with(".yaml") { to.to_string() } else { format!("{to}.yaml") };
+        if from == GAME_FILE || to == GAME_FILE {
+            return Err("game.yaml is the game's own file.".into());
+        }
+        if !is_plain(&to, ".yaml") {
+            return Err("Use letters, digits, - and _ for the file name.".into());
+        }
+        let old = self.text_path(id, from)?;
+        if !old.is_file() {
+            return Err("This script does not exist any more.".into());
+        }
+        if to == from {
+            return Ok(to);
+        }
+        let new = self.text_path(id, &to)?;
+        // Windows file names ignore case, so "Farm" and "farm" are the same file there.
+        if new.exists() && !to.eq_ignore_ascii_case(from) {
+            return Err(format!("There is already a script called '{to}'."));
+        }
+        io(std::fs::rename(&old, &new), "Can't rename", &old)?;
+        let dir = self.dir(id)?.join(SCRIPTS_DIR);
+        for f in script_files(&self.dir(id)?) {
+            let path = dir.join(&f);
+            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            if let Some(changed) = point_runs(&text, from, &to) {
+                write_file(&path, &changed)?;
+            }
+        }
+        Ok(to)
+    }
+
     pub fn delete_script(&self, id: &str, file: &str) -> Res<()> {
         if file == GAME_FILE {
             return Err("That is not a script.".into());
@@ -417,6 +452,36 @@ pub fn to_work(width: u32, height: u32, rect: Rect) -> (Rect, u32, u32) {
     (s.rect_from_screen(rect), s.width, s.height)
 }
 
+/// Changes `run: from` lines to `run: to`, keeping everything else as written. None when nothing changed.
+fn point_runs(text: &str, from: &str, to: &str) -> Option<String> {
+    let (from, to) = (from.trim_end_matches(".yaml"), to.trim_end_matches(".yaml"));
+    let mut changed = false;
+    let lines: Vec<String> = text
+        .split_inclusive('\n')
+        .map(|line| {
+            let Some(at) = line.find("run:") else { return line.to_string() };
+            let lead = line[..at].trim();
+            if !(lead.is_empty() || lead == "-") {
+                return line.to_string();
+            }
+            let rest = &line[at + 4..];
+            let value_at = rest.len() - rest.trim_start().len();
+            let value = &rest[value_at..];
+            let end = value.find(|c: char| c.is_whitespace() || c == '#').unwrap_or(value.len());
+            let (word, tail) = value.split_at(end);
+            let bare = word.trim_matches(|c| c == '"' || c == '\'');
+            let quote = &word[..word.len() - word.trim_start_matches(['"', '\'']).len()];
+            if bare != from && bare != format!("{from}.yaml") {
+                return line.to_string();
+            }
+            changed = true;
+            let ext = if bare.ends_with(".yaml") { ".yaml" } else { "" };
+            format!("{}run:{}{quote}{to}{ext}{quote}{tail}", &line[..at], &rest[..value_at])
+        })
+        .collect();
+    changed.then(|| lines.concat())
+}
+
 fn name_in(text: &str) -> Option<String> {
     crate::yaml::parse(text).ok()?.get("name")?.as_text()
 }
@@ -524,6 +589,24 @@ mod tests {
         assert!(l.read(&id, "actions.yaml").is_err());
         l.delete_script(&id, &f).unwrap();
         assert_eq!(l.scripts(&id).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn renaming_a_script_fixes_the_runs_that_use_it() {
+        let (_t, l) = library("rename");
+        let id = l.add_game("g", GAME).unwrap();
+        let farm = l.add_script(&id, "farm", "name: Farm\nsteps:\n  - wait: 1\n").unwrap();
+        let main = l.add_script(&id, "main", "steps:\n  - run: farm   # go\n  - run: \"farm.yaml\"\n  - run: farmer\n  - repeat: 2\n    do:\n      - run: farm\n").unwrap();
+        l.add_script(&id, "other", "steps: []\n").unwrap();
+        assert_eq!(l.rename_script(&id, &farm, "daily").unwrap(), "daily.yaml");
+        assert_eq!(l.read(&id, &main).unwrap().text, "steps:\n  - run: daily   # go\n  - run: \"daily.yaml\"\n  - run: farmer\n  - repeat: 2\n    do:\n      - run: daily\n");
+        assert!(l.read(&id, "farm.yaml").is_err());
+        assert_eq!(l.check(&id, &main, &l.read(&id, &main).unwrap().text).unwrap().len(), 1, "only 'farmer' is missing");
+        assert!(l.rename_script(&id, "daily.yaml", "other").unwrap_err().contains("already"));
+        assert!(l.rename_script(&id, "daily.yaml", "game").is_err());
+        assert!(l.rename_script(&id, "daily.yaml", "../x").is_err());
+        assert!(l.rename_script(&id, "daily.yaml", "has space").is_err());
+        assert_eq!(l.rename_script(&id, "daily.yaml", "daily.yaml").unwrap(), "daily.yaml");
     }
 
     #[test]
