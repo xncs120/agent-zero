@@ -85,8 +85,8 @@ export function removePlace(text: string, kind: "points" | "areas", name: string
   return save(doc);
 }
 
-/** Where to look for an image. Null: anywhere. Other settings of the image stay. */
-export function setImageArea(text: string, image: string, area: Place | null): string {
+/** Where to look for an image: near a place, in an area (its name), or anywhere (null). Other settings of the image stay. */
+export function setImageArea(text: string, image: string, area: Place | string | null): string {
   const doc = open(text);
   if (area) {
     const map = section(doc, "images");
@@ -96,7 +96,7 @@ export function setImageArea(text: string, image: string, area: Place | null): s
       (one as YAMLMap).flow = true;
       map.set(image, one);
     }
-    (one as YAMLMap).set("in", doc.createNode(area, { flow: true }));
+    (one as YAMLMap).set("in", typeof area === "string" ? area : doc.createNode(area, { flow: true }));
   } else if (doc.hasIn(["images", image])) {
     doc.deleteIn(["images", image, "in"]);
     const one = doc.getIn(["images", image], true);
@@ -111,6 +111,18 @@ export interface PlaceEntry {
   name: string;
   /** Number of places: 0 for a single one. */
   count: number;
+  /** A single place, measured from its edges. Null for lists. */
+  place: Place | null;
+}
+/** A single point or area as edges and sizes: [x, y] and [x, y, width, height] are from the left and top. */
+function asPlace(v: unknown): Place | null {
+  if (Array.isArray(v)) {
+    if (!v.every((x) => typeof x === "number")) return null;
+    const [left, top, width, height] = v as number[];
+    return v.length === 2 ? { left, top } : v.length === 4 ? { left, top, width, height } : null;
+  }
+  if (v && typeof v === "object" && Object.values(v).every((x) => typeof x === "number")) return { ...(v as Place) };
+  return null;
 }
 export function places(text: string, kind: "points" | "areas"): PlaceEntry[] {
   const doc = open(text);
@@ -119,8 +131,30 @@ export function places(text: string, kind: "points" | "areas"): PlaceEntry[] {
   return map.items.map((p) => {
     const v = p.value as unknown;
     const list = isSeq(v) && !v.items.every((x) => typeof (x as { value?: unknown }).value === "number");
-    return { name: String((p.key as { value?: unknown })?.value ?? p.key), count: list ? (v as YAMLSeq).items.length : 0 };
+    const js = (v as { toJSON?: () => unknown })?.toJSON?.() ?? (v as { value?: unknown })?.value;
+    return { name: String((p.key as { value?: unknown })?.value ?? p.key), count: list ? (v as YAMLSeq).items.length : 0, place: list ? null : asPlace(js) };
   });
+}
+
+/** Where each image is looked for: the name of an area, or a place near where it was cut. Missing: anywhere. */
+export function imageLooks(text: string): Record<string, Place | string> {
+  const images = (open(text).toJS() as { images?: Record<string, { in?: unknown } | null> } | null)?.images ?? {};
+  const out: Record<string, Place | string> = {};
+  for (const [name, v] of Object.entries(images)) {
+    const where = v?.in;
+    const place = typeof where === "string" ? where : asPlace(where);
+    if (place) out[name] = place;
+  }
+  return out;
+}
+
+/** A place in words: "left 120, top 300, 200 × 80". */
+export function placeText(p: Place): string {
+  const parts = Object.entries(p)
+    .filter(([k]) => k !== "width" && k !== "height")
+    .map(([k, v]) => `${k} ${v}`);
+  if (p.width !== undefined && p.height !== undefined) parts.push(`${p.width} × ${p.height}`);
+  return parts.join(", ");
 }
 
 /** Chooses the edge that something most likely sticks to on wider or narrower screens. */

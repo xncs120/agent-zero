@@ -1,4 +1,4 @@
-use engine::library::{FileText, GameInfo, ImageEntry, ScriptInfo, ShotInfo, Vocabulary};
+use engine::library::{FileText, GameInfo, ImageEntry, Renamed, ScriptInfo, ShotInfo, Vocabulary};
 use engine::script::Problem;
 use engine::{Library, Rect};
 use serde::Serialize;
@@ -117,6 +117,12 @@ async fn vocabulary(app: AppHandle, game: String) -> Result<Vocabulary, String> 
     with(app, move |l| l.vocabulary(&game)).await
 }
 
+/// Renames an image, point or area everywhere it is used.
+#[tauri::command]
+async fn rename_place(app: AppHandle, game: String, from: String, to: String) -> Result<Renamed, String> {
+    with(app, move |l| l.rename_place(&game, &from, &to)).await
+}
+
 // ---- images
 #[tauri::command]
 async fn list_images(app: AppHandle, game: String) -> Result<Vec<ImageEntry>, String> {
@@ -173,6 +179,7 @@ macro_rules! handlers {
     ($($more:path),* $(,)?) => {
         tauri::generate_handler![
             app_info, open_folder, list_games, add_game, delete_game, read_file, write_file, list_scripts, add_script, rename_script,
+            rename_place,
             delete_script, check_script,
             vocabulary, list_images, read_image, read_source, save_image, delete_image, list_shots, read_shot, delete_shot, to_work, $($more),*
         ]

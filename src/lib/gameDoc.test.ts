@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { areaPlace, asName, editGame, nameProblem, nearPlace, newGame, places, pointPlace, removePlace, setImageArea, setPlace } from "./gameDoc";
+import { areaPlace, asName, editGame, imageLooks, nameProblem, nearPlace, newGame, placeText, places, pointPlace, removePlace, setImageArea, setPlace } from "./gameDoc";
 
 const pc = { exe: "StarRail.exe", title: null, click: "normal" };
 
@@ -31,15 +31,20 @@ describe("points, areas and images", () => {
     t = setPlace(t, "areas", "card", { left: 5, top: 2, width: 3, height: 4 }, true);
     t = setPlace(t, "areas", "card", { left: 9, top: 2, width: 3, height: 4 }, true);
     expect(t).toContain("  card:\n    - { left: 1, top: 2, width: 3, height: 4 }\n    - { left: 5, top: 2, width: 3, height: 4 }\n    - { left: 9, top: 2, width: 3, height: 4 }\n");
-    expect(places(t, "areas")).toEqual([{ name: "card", count: 3 }]);
-    expect(places(t, "points")).toEqual([{ name: "next", count: 0 }]);
+    expect(places(t, "areas")).toEqual([{ name: "card", count: 3, place: null }]);
+    expect(places(t, "points")).toEqual([{ name: "next", count: 0, place: { right: 10, bottom: 20 } }]);
     t = setPlace(t, "areas", "card", { left: 0, top: 0, width: 1, height: 1 }, false);
-    expect(places(t, "areas")).toEqual([{ name: "card", count: 0 }]);
+    expect(places(t, "areas")).toEqual([{ name: "card", count: 0, place: { left: 0, top: 0, width: 1, height: 1 } }]);
     expect(removePlace(t, "areas", "card")).not.toContain("areas");
     // A point written as [x, y] is one point, not a list of two.
     t = "points:\n  a: [1, 2]\n";
-    expect(places(t, "points")).toEqual([{ name: "a", count: 0 }]);
-    expect(places(setPlace(t, "points", "a", { left: 3, top: 4 }, true), "points")).toEqual([{ name: "a", count: 2 }]);
+    expect(places(t, "points")).toEqual([{ name: "a", count: 0, place: { left: 1, top: 2 } }]);
+    expect(places(setPlace(t, "points", "a", { left: 3, top: 4 }, true), "points")).toEqual([{ name: "a", count: 2, place: null }]);
+    expect(places("areas:\n  b: [5, 6, 7, 8]\n  c: { left: 1 }\n  d: [[1, 2]]\n", "areas").map((p) => p.place)).toEqual([{ left: 5, top: 6, width: 7, height: 8 }, { left: 1 }, null]);
+  });
+  it("says where places are", () => {
+    expect(placeText({ right: 10, bottom: 20 })).toBe("right 10, bottom 20");
+    expect(placeText({ center: -5, top: 0, width: 200, height: 80 })).toBe("center -5, top 0, 200 × 80");
   });
   it("remembers where images are", () => {
     let t = setImageArea("format: 1\n", "start", { left: 1, top: 2, width: 3, height: 4 });
@@ -48,6 +53,10 @@ describe("points, areas and images", () => {
     expect(t).toBe("format: 1\nimages:\n  start: { score: 0.9 }\n");
     expect(setImageArea("format: 1\n", "x", null)).toBe("format: 1\n");
     expect(setImageArea("format: 1\nimages:\n  x: { in: [1, 2, 3, 4] }\n", "x", null)).toBe("format: 1\n");
+    // In an area, by its name.
+    t = setImageArea("format: 1\nimages:\n  start: { in: [1, 2, 3, 4], score: 0.9 }\n", "start", "bar");
+    expect(t).toBe("format: 1\nimages:\n  start: { in: bar, score: 0.9 }\n");
+    expect(imageLooks(t + "  end: { in: { left: 1, top: 2, width: 3, height: 4 } }\n  plain: { score: 0.8 }\n")).toEqual({ start: "bar", end: { left: 1, top: 2, width: 3, height: 4 } });
   });
   it("measures from the nearest edge", () => {
     expect(pointPlace(100, 700, 1280, 720)).toEqual({ left: 100, bottom: 20 });

@@ -8,7 +8,7 @@ import { asList, asValue, listText } from "../lib/scriptDoc";
 import TargetPicker from "./TargetPicker.vue";
 import ThumbImage from "./ThumbImage.vue";
 
-const props = defineProps<{ kind: Field; value: unknown; label: string; hint?: string; options?: string[]; lists?: boolean }>();
+const props = defineProps<{ kind: Field; value: unknown; label: string; hint?: string; options?: string[] }>();
 const emit = defineEmits<{ change: [value: unknown] }>();
 const ed = useEditor();
 
@@ -16,10 +16,24 @@ const picking = ref(false);
 const bad = ref("");
 const text = computed(() => (Array.isArray(props.value) ? listText(props.value) : props.value === null || props.value === undefined ? "" : String(props.value)));
 const names = computed(() => (Array.isArray(props.value) ? props.value.flat().map(String) : text.value ? [text.value] : []));
-const areas = computed(() => ed.words.value.areas.filter((a) => (props.lists ? a.shape.length === 1 : !a.shape.length)).map((a) => a.name));
+const areas = computed(() => ed.words.value.areas.filter((a) => !a.shape.length).map((a) => a.name));
 const entries = computed(() => (props.value && typeof props.value === "object" && !Array.isArray(props.value) ? Object.entries(props.value as Record<string, unknown>) : []));
 const plain = computed(() => typeof props.value !== "object" || props.value === null);
-const KEYS = ["v", "esc", "enter", "space", "tab", "f", "e", "q", "1", "2", "3", "4", "F1", "F4", "up", "down", "left", "right", "back"];
+/** Every key the engine knows, in groups. A phone only has the Phone ones. */
+const KEYS: [string, string[]][] = [
+  ["Phone", ["back", "home", "recents", "notifications"]],
+  ["Common", ["esc", "enter", "space", "tab", "backspace", "delete"]],
+  ["Arrows", ["up", "down", "left", "right"]],
+  ["Letters", [..."abcdefghijklmnopqrstuvwxyz"]],
+  ["Digits", [..."0123456789"]],
+  ["Function keys", Array.from({ length: 12 }, (_, i) => `F${i + 1}`)],
+  ["More", ["insert", "pageup", "pagedown", "end", "shift", "ctrl", "alt"]],
+];
+/** A key that is not in the list, such as F20 or a formula, still shows. */
+const ownKey = computed(() => (text.value && !KEYS.some(([, k]) => k.includes(text.value)) ? text.value : ""));
+
+/** Digits are saved as numbers, as the YAML would have them. */
+const keyValue = (k: string) => (/^\d$/.test(k) ? Number(k) : k);
 
 function typed(e: Event) {
   const t = (e.target as HTMLInputElement).value;
@@ -29,7 +43,6 @@ function typed(e: Event) {
     if (l === null) bad.value = "This list can't be read.";
     else emit("change", l);
   } else if (props.kind === "formula" || props.kind === "text") emit("change", t);
-  else if (props.kind === "key") emit("change", /^\d$/.test(t) ? Number(t) : t);
   else emit("change", asValue(t));
 }
 function picked(list: string[]) {
@@ -54,7 +67,7 @@ const free = computed(() => Object.keys((ed.view.value.top("ask") as object) ?? 
 
 <template>
   <div class="input">
-    <!-- an image, point or area -->
+    <!-- an image or point -->
     <div v-if="kind === 'target'" class="row tight">
       <span v-if="ed.words.value.images.includes(text)" class="thumb"><ThumbImage :game="ed.game" :name="text" /></span>
       <input class="grow mono" :value="plain ? text : JSON.stringify(value)" :readonly="!plain" :aria-label="label" spellcheck="false" autocapitalize="off" @change="typed" />
@@ -75,7 +88,7 @@ const free = computed(() => Object.keys((ed.view.value.top("ask") as object) ?? 
     </div>
 
     <select v-else-if="kind === 'area'" :value="text" :aria-label="label" @change="emit('change', ($event.target as HTMLSelectElement).value || null)">
-      <option value="">{{ lists ? "Choose a list of areas" : "—" }}</option>
+      <option value="">—</option>
       <option v-if="text && !areas.includes(text)" :value="text">{{ text }}</option>
       <option v-for="a in areas" :key="a" :value="a">{{ a }}</option>
     </select>
@@ -83,6 +96,14 @@ const free = computed(() => Object.keys((ed.view.value.top("ask") as object) ?? 
     <select v-else-if="kind === 'script'" :value="text.replace(/\.yaml$/, '')" :aria-label="label" @change="emit('change', ($event.target as HTMLSelectElement).value)">
       <option value="">Choose a script</option>
       <option v-for="s in ed.words.value.scripts" :key="s" :value="s">{{ s }}</option>
+    </select>
+
+    <select v-else-if="kind === 'key'" :value="text" :aria-label="label" @change="emit('change', keyValue(($event.target as HTMLSelectElement).value))">
+      <option v-if="!text" value="" disabled>Choose a key</option>
+      <option v-if="ownKey" :value="ownKey">{{ ownKey }}</option>
+      <optgroup v-for="[group, keys] in KEYS" :key="group" :label="group">
+        <option v-for="k in keys" :key="k" :value="k">{{ k }}</option>
+      </optgroup>
     </select>
 
     <select v-else-if="kind === 'choice'" :value="text || hint" :aria-label="label" @change="emit('change', ($event.target as HTMLSelectElement).value)">
@@ -117,12 +138,10 @@ const free = computed(() => Object.keys((ed.view.value.top("ask") as object) ?? 
         :value="text"
         :placeholder="hint"
         :aria-label="label"
-        :list="kind === 'key' ? 'keys' : undefined"
         spellcheck="false"
         :autocapitalize="kind === 'text' ? 'sentences' : 'off'"
         @change="typed"
       />
-      <datalist v-if="kind === 'key'" id="keys"><option v-for="k in KEYS" :key="k" :value="k" /></datalist>
     </template>
 
     <p v-if="bad" class="bad">{{ bad }}</p>
@@ -130,7 +149,7 @@ const free = computed(() => Object.keys((ed.view.value.top("ask") as object) ?? 
       v-if="picking"
       :game="ed.game"
       :words="ed.words.value"
-      :kinds="kind === 'target' ? ['image', 'point', 'area'] : ['image']"
+      :kinds="kind === 'target' ? ['image', 'point'] : ['image']"
       :many="kind !== 'target' && kind !== 'formula'"
       :chosen="kind === 'images' ? names : []"
       @close="picking = false"

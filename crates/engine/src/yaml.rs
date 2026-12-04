@@ -4,12 +4,34 @@
 //! hard to follow (anchors, aliases, tags) are refused.
 
 use saphyr::Scalar;
-use saphyr_parser::{Event, Parser, ScanError, Span};
+use saphyr_parser::{Event, Parser, ScalarStyle, ScanError, Span};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Node {
     pub line: usize,
     pub kind: Kind,
+    /// Where a plain value is written, so it can be changed without touching the rest.
+    pub at: Src,
+}
+
+/// The bytes a value takes up in the file, quotes included, and how it is written.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Src {
+    pub start: usize,
+    pub end: usize,
+    pub style: Style,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Style {
+    /// Lists, maps and values that were not written at all.
+    #[default]
+    None,
+    Plain,
+    Single,
+    Double,
+    /// `|` or `>`: the text starts on the next line.
+    Block,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -28,6 +50,8 @@ pub struct Entry {
     pub key: String,
     pub line: usize,
     pub value: Node,
+    /// Where the key is written.
+    pub key_at: Src,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,11 +63,13 @@ pub struct YamlError {
 const MAX_DEPTH: usize = 60;
 
 pub fn parse(src: &str) -> Result<Node, YamlError> {
-    let mut p = Builder { events: Parser::new_from_str(src) };
+    // The parser counts characters; edits need bytes.
+    let bytes = (!src.is_ascii()).then(|| src.char_indices().map(|(i, _)| i).chain([src.len()]).collect());
+    let mut p = Builder { events: Parser::new_from_str(src), bytes };
     loop {
         match p.next()? {
             (Event::StreamStart | Event::DocumentStart(_) | Event::Nothing, _) => {}
-            (Event::StreamEnd | Event::DocumentEnd, _) => return Ok(Node { line: 1, kind: Kind::Null }),
+            (Event::StreamEnd | Event::DocumentEnd, _) => return Ok(Node { line: 1, kind: Kind::Null, at: Src::default() }),
             (event, span) => {
                 let root = p.node(event, span, 0)?;
                 loop {
@@ -64,6 +90,8 @@ fn err(span: Span, message: &str) -> YamlError {
 
 struct Builder<'a> {
     events: Parser<'a, saphyr_parser::StrInput<'a>>,
+    /// The byte where each character starts, when they are not all one byte.
+    bytes: Option<Vec<usize>>,
 }
 
 impl<'a> Builder<'a> {
@@ -72,6 +100,13 @@ impl<'a> Builder<'a> {
             Some(Ok(e)) => Ok(e),
             Some(Err(e)) => Err(explain(&e)),
             None => Ok((Event::StreamEnd, Span::default())),
+        }
+    }
+
+    fn byte(&self, char_index: usize) -> usize {
+        match &self.bytes {
+            None => char_index,
+            Some(b) => b.get(char_index).copied().unwrap_or_else(|| *b.last().unwrap_or(&0)),
         }
     }
 
@@ -91,12 +126,21 @@ impl<'a> Builder<'a> {
             return Err(err(span, "A value can't start with '&'. To reuse steps, make them an action. Otherwise put the value in quotes."));
         }
         let line = span.start.line();
+        let mut at = Src { start: self.byte(span.start.index()), end: self.byte(span.end.index()), style: Style::None };
         let kind = match event {
             Event::Scalar(text, style, ..) => match Scalar::parse_from_cow_and_metadata(text, style, None) {
                 Some(Scalar::Boolean(b)) => Kind::Bool(b),
                 Some(Scalar::Integer(i)) => Kind::Int(i),
                 Some(Scalar::FloatingPoint(f)) => Kind::Float(f.into_inner()),
-                Some(Scalar::String(s)) => Kind::Str(s.into_owned()),
+                Some(Scalar::String(s)) => {
+                    at.style = match style {
+                        ScalarStyle::Plain => Style::Plain,
+                        ScalarStyle::SingleQuoted => Style::Single,
+                        ScalarStyle::DoubleQuoted => Style::Double,
+                        ScalarStyle::Literal | ScalarStyle::Folded => Style::Block,
+                    };
+                    Kind::Str(s.into_owned())
+                }
                 Some(Scalar::Null) | None => Kind::Null,
             },
             Event::SequenceStart(..) => {
@@ -116,6 +160,7 @@ impl<'a> Builder<'a> {
                         other => other,
                     };
                     let key = self.node(e, s, depth + 1)?;
+                    let key_at = key.at;
                     let (key, line) = match key.as_text() {
                         Some(t) => (t, key.line),
                         None => return Err(err(s, "A setting's name must be plain text.")),
@@ -127,13 +172,13 @@ impl<'a> Builder<'a> {
                     let value = self.node(e, s, depth + 1)?;
                     // An empty value sits on the next line for the parser; the key's line helps more.
                     let value = if value.kind == Kind::Null { Node { line, ..value } } else { value };
-                    entries.push(Entry { key, line, value });
+                    entries.push(Entry { key, line, value, key_at });
                 }
             }
             Event::Alias(_) => return Err(err(span, "A value can't start with '*'. Put it in quotes.")),
             _ => Kind::Null,
         };
-        Ok(Node { line, kind })
+        Ok(Node { line, kind, at })
     }
 }
 
@@ -236,8 +281,26 @@ mod tests {
         assert_eq!(steps[2].get("do").unwrap().items()[0].line, 9);
         assert_eq!(n.entries()[1].line, 3);
         // An empty value points at its own key, not at the line after it.
-        let n = parse("steps:\n  - break:\n  - wait: 1\n").unwrap();
+        let n = parse("steps:\n  - wait_still:\n  - wait: 1\n").unwrap();
         assert_eq!(n.get("steps").unwrap().items()[0].entries()[0].value.line, 2);
+    }
+
+    #[test]
+    fn values_know_where_they_are_written() {
+        let src = "# café\nsteps:\n  - tap: start   # é\n  - wait_for: [a, 'b''c', \"d\\\"e\"]\n  - repeat: 2\n    until: |\n      see(x)\n    do: [ { tap: é_x } ]\n";
+        let n = parse(src).unwrap();
+        let steps = n.get("steps").unwrap().items();
+        let raw = |n: &Node| (&src[n.at.start..n.at.end], n.at.style);
+        assert_eq!(raw(steps[0].get("tap").unwrap()), ("start", Style::Plain));
+        let w = steps[1].get("wait_for").unwrap().items();
+        assert_eq!([raw(&w[0]), raw(&w[1]), raw(&w[2])], [("a", Style::Plain), ("'b''c'", Style::Single), ("\"d\\\"e\"", Style::Double)]);
+        assert_eq!(raw(steps[2].get("until").unwrap()).1, Style::Block);
+        assert!(raw(steps[2].get("until").unwrap()).0.starts_with("see(x)\n"));
+        assert_eq!(raw(steps[2].get("do").unwrap().items()[0].get("tap").unwrap()), ("é_x", Style::Plain));
+        let key = &steps[0].entries()[0];
+        assert_eq!(&src[key.key_at.start..key.key_at.end], "tap");
+        // Numbers and lists are not text, so they are never changed.
+        assert_eq!(steps[2].get("repeat").unwrap().at.style, Style::None);
     }
 
     #[test]

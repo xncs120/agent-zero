@@ -40,11 +40,9 @@ steps:
       - wait_for: result
   - repeat: 2
     stop: "Done: all of it"
-  - pick: 3
-    from: card
-    best: [attack]
+  - key: v
 `;
-const NAMES = ["tap", "wait", "repeat", "repeat", "pick"];
+const NAMES = ["tap", "wait", "repeat", "repeat", "key"];
 const names = (t: string) => view(t).steps(STEPS).map((s) => s.name);
 
 describe("reading", () => {
@@ -55,7 +53,8 @@ describe("reading", () => {
     expect(s.map((x) => x.line)).toEqual([8, 9, 12, 16, 18]);
     expect(s[0].main).toBe("start");
     expect(summary(s[1])).toBe("1");
-    expect(s[4].extras).toEqual({ from: "card", best: ["attack"] });
+    expect(s[4].main).toBe("v");
+    expect(s[4].extras).toEqual({});
     expect(v.name).toBe("Farm");
   });
   it("looks into lists and inline steps", () => {
@@ -91,11 +90,11 @@ describe("changing", () => {
   it("adds steps anywhere, also into empty places", () => {
     let t = change("name: x\nsteps: []\n", (v) => v.insert(STEPS, 0, { wait: 1 }));
     expect(t).toBe("name: x\nsteps:\n  - wait: 1\n");
-    t = change("", (v) => v.insert(STEPS, 0, "break"));
-    expect(t).toBe("steps:\n  - break\n");
+    t = change("", (v) => v.insert(STEPS, 0, { wait: 2 }));
+    expect(t).toBe("steps:\n  - wait: 2\n");
     t = change(t, (v) => v.insert(STEPS, 1, newStep("repeat", words)));
     t = change(t, (v) => v.insert(v.body(v.steps(STEPS)[1]), 0, { tap: "attack" }));
-    expect(t).toBe("steps:\n  - break\n  - repeat: 3\n    do:\n      - tap: attack\n");
+    expect(t).toBe("steps:\n  - wait: 2\n  - repeat: 3\n    do:\n      - tap: attack\n");
   });
   it("turns an inline step into a list when a second one joins", () => {
     const t = change("steps:\n  - repeat: 2\n    stop: x\n", (v) => v.insert(v.body(v.steps(STEPS)[0]), 0, { wait: 3 }));
@@ -105,11 +104,11 @@ describe("changing", () => {
     const t = change(FARM, (v) => v.setMain(v.steps(v.body(v.steps(STEPS)[3]))[0], "Bye"));
     expect(t).toContain('- repeat: 2\n    stop: "Bye"');
     const u = change(FARM, (v) => v.remove(v.body(v.steps(STEPS)[3]), 0));
-    expect(u).toContain("  - repeat: 2\n  - pick: 3");
+    expect(u).toContain("  - repeat: 2\n  - key: v");
   });
   it("moves steps with their comments, within and between lists", () => {
     const t = change(FARM, (v) => v.move(STEPS, 0, STEPS, 2));
-    expect(names(t)).toEqual(["wait", "repeat", "tap", "repeat", "pick"]);
+    expect(names(t)).toEqual(["wait", "repeat", "tap", "repeat", "key"]);
     expect(t).toContain("- tap: start # go");
     // From before a list into that list: the path of the target shifts, the step must still land there.
     const u = change(FARM, (v) => v.move(STEPS, 0, v.body(v.steps(STEPS)[2]), 1));
@@ -118,10 +117,15 @@ describe("changing", () => {
     // Out of an inline place.
     const w = change(FARM, (v) => v.move(v.body(v.steps(STEPS)[3]), 0, STEPS, 0));
     expect(names(w)).toEqual(["stop", ...NAMES]);
+    // Into an inline place: it becomes a list holding both.
+    const x = change(FARM, (v) => v.move(STEPS, 0, v.body(v.steps(STEPS)[3]), 1));
+    const v3 = view(x);
+    expect(names(x)).toEqual(["wait", "repeat", "repeat", "key"]);
+    expect(v3.steps(v3.body(v3.steps(STEPS)[2])).map((s) => s.name)).toEqual(["stop", "tap"]);
   });
   it("duplicates steps", () => {
     const t = change(FARM, (v) => v.duplicate(STEPS, 2));
-    expect(names(t)).toEqual(["tap", "wait", "repeat", "repeat", "repeat", "pick"]);
+    expect(names(t)).toEqual(["tap", "wait", "repeat", "repeat", "repeat", "key"]);
     expect(t.match(/# again and again/g)?.length).toBe(1);
   });
   it("edits the script's own settings in the usual order", () => {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, Copy, Ellipsis, FlaskConical, Trash2 } from "lucide-vue-next";
-// One step with its settings and the steps inside it.
+import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, Copy, FlaskConical, Trash2 } from "lucide-vue-next";
+// One step with its settings, the steps inside it and its buttons. Dragging it anywhere but on a field or button moves it.
 import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
 import { colour, useEditor } from "../lib/editor";
 import { type ListRef, type StepView, summary } from "../lib/scriptDoc";
@@ -14,13 +14,18 @@ const root = useTemplateRef<HTMLElement>("root");
 const spec = computed(() => props.step.spec);
 const title = computed(() => spec.value?.title ?? (props.step.name || "Unknown step"));
 const tint = computed(() => colour(spec.value?.group ?? ""));
-const open = ref(false);
-const menu = ref(false);
 
-/** Settings that are in use, or all of them once opened. */
-const extras = computed(() => (spec.value?.extra ?? []).filter((e) => open.value || e.key in props.step.extras || always(e.key)));
-const always = (key: string) => ["from", "best", "with"].includes(key) || (key === "to" && spec.value?.name === "swipe" && "to" in props.step.extras);
-const hidden = computed(() => (spec.value?.extra ?? []).some((e) => !(e.key in props.step.extras) && !always(e.key)));
+/** Settings a step can't do without, shown even when empty, after the step's own value: where a swipe ends, the answers for another script. */
+const always = (key: string) => key === "with" || (key === "to" && spec.value?.name === "swipe");
+const companions = computed(() => (spec.value?.extra ?? []).filter((e) => always(e.key)));
+/** The other settings, behind the ⌄ button. */
+const optional = computed(() => (spec.value?.extra ?? []).filter((e) => !always(e.key)));
+const used = computed(() => optional.value.some((e) => e.key in props.step.extras));
+/** Open while one of its settings is in use, until closed. */
+const open = ref(used.value);
+watch(used, (u) => u && (open.value = true));
+
+const last = computed(() => props.index === ed.view.value.steps(props.list).length - 1);
 /** Problems of this step itself, not of the steps inside it. */
 const problems = computed(() => {
   const inner = innerLines.value;
@@ -42,10 +47,6 @@ const innerLines = computed<[number, number][]>(() => {
   const lines = ed.view.value.steps(ed.view.value.body(props.step)).map((s) => s.line);
   return lines.length ? [[Math.min(...lines), range.value[1]]] : [];
 });
-function act(f: () => void) {
-  menu.value = false;
-  f();
-}
 function setMain(v: unknown) {
   ed.change((d) => d.setMain(props.step, v));
 }
@@ -71,37 +72,55 @@ const jumped = computed(() => ed.wanted.value === props.step.line);
       <span class="grip" title="Drag to move" aria-hidden="true">⠿</span>
       <b class="title" :class="{ bad: !spec }">{{ title }}</b>
       <span v-if="!spec" class="soft cut grow">{{ summary(step) }}</span>
-      <div class="tools">
-        <button v-if="hidden || open" class="plain icon" :aria-expanded="open" :title="open ? 'Fewer settings' : 'More settings'" :aria-label="open ? 'Fewer settings' : 'More settings'" @click="open = !open"><ChevronUp v-if="open" /><ChevronDown v-else /></button>
-        <button class="plain icon" :aria-expanded="menu" aria-label="Step menu" @click="menu = !menu"><Ellipsis /></button>
-      </div>
+      <button
+        v-if="optional.length"
+        class="plain icon more"
+        :aria-expanded="open"
+        :title="open ? 'Fewer settings' : 'More settings'"
+        :aria-label="open ? 'Fewer settings' : 'More settings'"
+        @click="open = !open"
+      >
+        <ChevronUp v-if="open" /><ChevronDown v-else />
+      </button>
     </div>
 
-    <!-- What the buttons open comes right under the title. -->
-    <div v-if="menu" class="row menu">
-      <button v-if="ed.try" title="Try this step" aria-label="Try this step" @click="act(() => ed.try!(step))"><FlaskConical /></button>
-      <button title="Duplicate" aria-label="Duplicate" @click="act(() => ed.change((d) => d.duplicate(list, index)))"><Copy /></button>
-      <button title="Move up" aria-label="Move up" :disabled="index === 0 || list.kind === 'inline'" @click="act(() => ed.change((d) => d.move(list, index, list, index - 1)))"><ArrowUp /></button>
-      <button title="Move down" aria-label="Move down" :disabled="list.kind === 'inline'" @click="act(() => ed.change((d) => d.move(list, index, list, index + 1)))"><ArrowDown /></button>
-      <button class="danger" title="Delete" aria-label="Delete" @click="act(() => ed.change((d) => d.remove(list, index)))"><Trash2 /></button>
-    </div>
-    <p v-if="open && spec" class="soft">{{ spec.help }}</p>
-    <div v-if="extras.length" class="extras">
-      <template v-for="e in extras" :key="e.key">
+    <div v-if="open && optional.length" class="extras">
+      <template v-for="e in optional" :key="e.key">
         <FieldInput v-if="e.kind === 'yesNo'" :kind="e.kind" :value="step.extras[e.key]" :label="e.title" @change="(v) => ed.change((d) => d.setExtra(step, e.key, v))" />
         <label v-else class="field">
           <span>{{ e.title }}</span>
-          <FieldInput :kind="e.kind" :value="step.extras[e.key]" :label="e.title" :hint="e.default" :options="e.options" :lists="e.key === 'from'" @change="(v) => ed.change((d) => d.setExtra(step, e.key, v))" />
+          <FieldInput :kind="e.kind" :value="step.extras[e.key]" :label="e.title" :hint="e.default" :options="e.options" @change="(v) => ed.change((d) => d.setExtra(step, e.key, v))" />
         </label>
       </template>
     </div>
 
-    <!-- The step's own setting, then what is wrong with the step. -->
-    <FieldInput v-if="spec && spec.main.kind !== 'none'" :kind="spec.main.kind" :value="step.main" :label="spec.main.title || title" :hint="spec.main.default" @change="setMain" />
+    <!-- The step's own setting and what goes with it, then what is wrong with the step. -->
+    <template v-if="spec">
+      <div v-if="companions.length" class="extras">
+        <label class="field">
+          <span>{{ spec.main.title }}</span>
+          <FieldInput :kind="spec.main.kind" :value="step.main" :label="spec.main.title" :hint="spec.main.default" @change="setMain" />
+        </label>
+        <label v-for="e in companions" :key="e.key" class="field">
+          <span>{{ e.title }}</span>
+          <FieldInput :kind="e.kind" :value="step.extras[e.key]" :label="e.title" :hint="e.default" :options="e.options" @change="(v) => ed.change((d) => d.setExtra(step, e.key, v))" />
+        </label>
+      </div>
+      <FieldInput v-else :kind="spec.main.kind" :value="step.main" :label="spec.main.title || title" :hint="spec.main.default" @change="setMain" />
+    </template>
     <p v-for="(p, i) in problems" :key="i" :class="p.warning ? 'warn' : 'bad'">{{ p.message }}</p>
 
     <!-- steps inside -->
     <StepList v-if="spec?.body === 'steps'" :list="ed.view.value.body(step)" />
+
+    <!-- The step's buttons come last: under its setting, or under the steps inside it. -->
+    <div class="row actions">
+      <button v-if="ed.try" class="icon" title="Try this step" aria-label="Try this step" @click="ed.try!(step)"><FlaskConical /></button>
+      <button class="icon" title="Duplicate" aria-label="Duplicate" @click="ed.change((d) => d.duplicate(list, index))"><Copy /></button>
+      <button class="icon" title="Move up" aria-label="Move up" :disabled="index === 0 || list.kind === 'inline'" @click="ed.change((d) => d.move(list, index, list, index - 1))"><ArrowUp /></button>
+      <button class="icon" title="Move down" aria-label="Move down" :disabled="last || list.kind === 'inline'" @click="ed.change((d) => d.move(list, index, list, index + 1))"><ArrowDown /></button>
+      <button class="icon danger" title="Delete" aria-label="Delete" @click="ed.change((d) => d.remove(list, index))"><Trash2 /></button>
+    </div>
   </article>
 </template>
 
@@ -115,6 +134,14 @@ const jumped = computed(() => ed.wanted.value === props.step.line);
   border-left: 4px solid var(--tint);
   border-radius: 8px;
   background: var(--panel);
+  /* Holding a step picks it up instead of selecting its words. */
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.step :is(input, textarea) {
+  -webkit-user-select: text;
+  user-select: text;
 }
 .step.bad {
   border-color: var(--bad);
@@ -127,17 +154,18 @@ const jumped = computed(() => ed.wanted.value === props.step.line);
 .comment {
   white-space: pre-line;
 }
-/* The title on the left, its buttons on the right. */
+/* The title on the left, the settings button on the right. */
 .head {
   display: flex;
   gap: 6px;
   align-items: center;
   min-width: 0;
+  min-height: 30px;
+  cursor: grab;
 }
 .grip {
   flex: none;
   color: var(--soft);
-  cursor: grab;
   touch-action: none;
 }
 .title {
@@ -146,15 +174,9 @@ const jumped = computed(() => ed.wanted.value === props.step.line);
 .title.bad {
   color: var(--bad);
 }
-.tools {
-  display: flex;
+.more {
   flex: none;
-  align-items: center;
   margin-left: auto;
-}
-.menu button {
-  min-height: 34px;
-  padding: 2px 12px;
 }
 .extras {
   display: grid;

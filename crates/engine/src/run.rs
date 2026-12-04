@@ -5,7 +5,7 @@ use crate::frame::{Frame, Gray, Layout, Rect};
 use crate::matcher::Matcher;
 use crate::place::Slots;
 use crate::scale::WorkSize;
-use crate::script::{Dir, Input, InputKind, NameRef, Op, Pack, Patience, Rule, Script, Step, Target, Val};
+use crate::script::{Input, InputKind, NameRef, Op, Pack, Patience, Rule, Script, Step, Target, Val};
 use rhai::{AST, Array, Dynamic, Engine, EvalAltResult, INT, ImmutableString, Scope};
 use serde::Serialize;
 use std::cell::RefCell;
@@ -87,13 +87,6 @@ impl From<String> for Halt {
     fn from(m: String) -> Halt {
         Halt::Failed(m)
     }
-}
-
-/// What a step leads to when it does not end the run.
-#[derive(Clone, Copy, PartialEq)]
-enum Flow {
-    Next,
-    Break,
 }
 
 type Vars = BTreeMap<Rc<str>, Dynamic>;
@@ -224,10 +217,9 @@ impl Core {
         let (x, y) = if let Some(points) = pack.points.get(name) {
             points.get(index).ok_or_else(|| wrong_index(name, points, index))?.at(&size)
         } else if pack.areas.contains_key(name) {
-            let r = self.area(name, index, &size)?;
-            (r.x as f64 + r.w as f64 / 2.0, r.y as f64 + r.h as f64 / 2.0)
+            return Err(Halt::Failed(format!("'{name}' is an area, but an image or point is needed here.")));
         } else {
-            return Err(Halt::Failed(format!("No image, point or area is called '{name}'.")));
+            return Err(Halt::Failed(format!("No image or point is called '{name}'.")));
         };
         Ok(size.to_screen(x, y))
     }
@@ -331,7 +323,7 @@ impl Runner {
 
     fn script(&mut self, s: &Script, given: &dyn Fn(&Input) -> Option<Dynamic>) -> Result<(), Halt> {
         let mut vars = self.inputs(&s.ask, given)?;
-        self.steps(&s.steps, &mut vars).map(|_| ())
+        self.steps(&s.steps, &mut vars)
     }
 
     fn inputs(&mut self, inputs: &[Input], given: &dyn Fn(&Input) -> Option<Dynamic>) -> Result<Vars, Halt> {
@@ -535,22 +527,19 @@ impl Runner {
     }
 
     // ---- steps
-    fn steps(&mut self, steps: &[Step], vars: &mut Vars) -> Result<Flow, Halt> {
+    fn steps(&mut self, steps: &[Step], vars: &mut Vars) -> Result<(), Halt> {
         for s in steps {
             self.core.borrow().check()?;
             self.trail.push((s.file.clone(), s.line));
             self.tell(Event::Step { file: s.file.to_string(), line: s.line, text: describe(&s.op) });
             // On failure the trail stays as it is, to tell where it happened.
-            let flow = self.step(s, vars)?;
+            self.step(s, vars)?;
             self.trail.pop();
-            if flow == Flow::Break {
-                return Ok(flow);
-            }
         }
-        Ok(Flow::Next)
+        Ok(())
     }
 
-    fn step(&mut self, s: &Step, vars: &mut Vars) -> Result<Flow, Halt> {
+    fn step(&mut self, s: &Step, vars: &mut Vars) -> Result<(), Halt> {
         match &s.op {
             Op::Tap(t, p) => {
                 if let Some((x, y)) = self.aim(t, p, vars)? {
@@ -563,31 +552,10 @@ impl Runner {
                     self.core.borrow_mut().tap_at(x, y, seconds)?;
                 }
             }
-            Op::Swipe { from, to, dir, seconds } => {
+            Op::Swipe { from, to, seconds } => {
                 let seconds = self.num(seconds, vars)?.max(0.05);
                 let p = Patience { timeout: Val::Fixed(10.0.into()), optional: false };
-                let (a, b) = match (to, from) {
-                    (Some(to), _) => (self.aim(from, &p, vars)?, self.aim(to, &p, vars)?),
-                    (None, Target::Named(name, index)) => {
-                        let mut at = vec![];
-                        for f in index {
-                            at.push(number(&self.eval(f, vars)?).unwrap_or(0.0) as i64);
-                        }
-                        let mut c = self.core.borrow_mut();
-                        let size = c.look()?;
-                        let r = c.area(name, &at, &size)?;
-                        let (x, y, w, h) = (r.x as f64, r.y as f64, r.w as f64, r.h as f64);
-                        let (mx, my) = (x + w / 2.0, y + h / 2.0);
-                        let (a, b) = match dir {
-                            Dir::Up => ((mx, y + h * 0.85), (mx, y + h * 0.15)),
-                            Dir::Down => ((mx, y + h * 0.15), (mx, y + h * 0.85)),
-                            Dir::Left => ((x + w * 0.85, my), (x + w * 0.15, my)),
-                            Dir::Right => ((x + w * 0.15, my), (x + w * 0.85, my)),
-                        };
-                        (Some(size.to_screen(a.0, a.1)), Some(size.to_screen(b.0, b.1)))
-                    }
-                    (None, _) => return Err(Halt::Failed("Swipe across an area, or add 'to' for the end point.".into())),
-                };
+                let (a, b) = (self.aim(from, &p, vars)?, self.aim(to, &p, vars)?);
                 if let (Some(a), Some(b)) = (a, b) {
                     let mut c = self.core.borrow_mut();
                     c.check()?;
@@ -625,20 +593,16 @@ impl Runner {
                     {
                         break;
                     }
-                    if self.steps(body, vars)? == Flow::Break {
-                        break;
-                    }
+                    self.steps(body, vars)?;
                 }
             }
-            Op::Break => return Ok(Flow::Break),
-            Op::Pick { count, from, best, skip } => self.pick(count, from, best, skip, vars)?,
             Op::Run(file, with) => self.sub_script(file, with, vars)?,
             Op::Stop(t) => {
                 let text = self.text(t, vars)?;
                 return Err(Halt::Done(text));
             }
         }
-        Ok(Flow::Next)
+        Ok(())
     }
 
     /// A condition about the screen as it is now.
@@ -668,51 +632,6 @@ impl Runner {
             last = Some((pic, since));
             Ok(now - since >= need)
         })?;
-        Ok(())
-    }
-
-    fn pick(&mut self, count: &Val, from: &Rc<str>, best: &Val, skip: &[NameRef], vars: &Vars) -> Result<(), Halt> {
-        let count = self.num(count, vars)?.max(0.0) as usize;
-        let best = self.value(best, vars)?.into_array().map_err(|_| Halt::Failed("'best' must be a list of images.".into()))?;
-        let skip = self.image_names(skip, vars)?;
-        let Some(Slots::Many(slots)) = self.pack.areas.get(from) else {
-            return Err(Halt::Failed(format!("'{from}' must be a list of areas.")));
-        };
-        self.core.borrow_mut().blink();
-        let mut ranked: Vec<(usize, i64)> = vec![];
-        for i in 1..=slots.len() as i64 {
-            let mut c = self.core.borrow_mut();
-            let size = c.look()?;
-            let area = c.area(from, &[i], &size)?;
-            let mut rank = None;
-            for s in &skip {
-                if c.sees(s, Some(area))? {
-                    rank = Some(usize::MAX); // only taken when nothing else is left
-                    break;
-                }
-            }
-            if rank.is_none() {
-                for (k, b) in best.iter().enumerate() {
-                    let all: Vec<String> = b.clone().into_array().map_or_else(|_| vec![show(b)], |a| a.iter().map(show).collect());
-                    let mut fits = !all.is_empty();
-                    for name in &all {
-                        fits = fits && c.sees(name, Some(area))?;
-                    }
-                    if fits {
-                        rank = Some(k);
-                        break;
-                    }
-                }
-            }
-            ranked.push((rank.unwrap_or(usize::MAX - 1), i));
-        }
-        ranked.sort();
-        // Read all places first: tapping may change the screen.
-        for (_, i) in ranked.into_iter().take(count) {
-            let mut c = self.core.borrow_mut();
-            let (x, y) = c.spot(from, &[i])?;
-            c.tap_at(x, y, 0.07)?;
-        }
         Ok(())
     }
 
@@ -885,8 +804,6 @@ fn describe(op: &Op) -> String {
         Op::WaitGone(i, _) => format!("wait until {} is gone", images(i)),
         Op::WaitStill(..) => "wait until nothing moves".into(),
         Op::Repeat { .. } => "repeat".into(),
-        Op::Break => "leave the loop".into(),
-        Op::Pick { from, .. } => format!("pick from {from}"),
         Op::Run(f, _) => format!("run {f}"),
         Op::Stop(_) => "stop".into(),
     }

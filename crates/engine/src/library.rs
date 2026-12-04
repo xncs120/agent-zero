@@ -6,7 +6,7 @@ use crate::find::{self, PictureError};
 use crate::frame::Rect;
 use crate::place::Slots;
 use crate::scale::WorkSize;
-use crate::script::{GAME_FILE, IMAGES_DIR, InputKind, Pack, PcTarget, PhoneTarget, SCRIPTS_DIR, Script, is_name, script_files};
+use crate::script::{self, GAME_FILE, IMAGES_DIR, InputKind, Pack, PcTarget, PhoneTarget, SCRIPTS_DIR, Script, is_name, script_files};
 use crate::spec;
 use serde::Serialize;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -70,6 +70,15 @@ pub struct ImageEntry {
     pub near: bool,
     /// Whether the screenshot it came from was kept.
     pub shot: bool,
+}
+
+/// What renaming an image, point or area changed.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Renamed {
+    /// game.yaml and the scripts that use the name.
+    pub files: Vec<String>,
+    /// Scripts that can't be read, so they still use the old name.
+    pub skipped: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -333,6 +342,42 @@ impl Library {
             GAME_FILE => Pack::check(&dir, file, text),
             _ => Script::parse(&dir, file, text).2,
         })
+    }
+
+    // ---- names
+    /// Gives an image, point or area another name, in game.yaml and in every script and rule that
+    /// uses it. An image's picture and the screenshot it came from are renamed too.
+    pub fn rename_place(&self, id: &str, from: &str, to: &str) -> Res<Renamed> {
+        let dir = self.dir(id)?;
+        let to = to.trim();
+        if from == to {
+            return Ok(Renamed::default());
+        }
+        if !is_name(to) {
+            return Err(format!("'{to}' can't be used as a name. Use small letters, digits and _, starting with a letter."));
+        }
+        let pack = Pack::load(&dir);
+        let used = |n: &str| pack.images.contains_key(n) || pack.points.contains_key(n) || pack.areas.contains_key(n);
+        if !used(from) {
+            return Err(format!("There is nothing called '{from}' any more."));
+        }
+        if used(to) {
+            return Err(format!("'{to}' is already used. Choose another name."));
+        }
+        let script::RenamePlan { texts, skipped } = script::rename_plan(&dir, from, to)?;
+        if pack.images.contains_key(from) {
+            let png = |sub: &str, n: &str| dir.join(sub).join(format!("{n}.png"));
+            io(std::fs::rename(png(IMAGES_DIR, from), png(IMAGES_DIR, to)), "Can't rename", &png(IMAGES_DIR, from))?;
+            if png(SHOTS_DIR, from).is_file() {
+                io(std::fs::rename(png(SHOTS_DIR, from), png(SHOTS_DIR, to)), "Can't rename", &png(SHOTS_DIR, from))?;
+            }
+        }
+        let mut files = vec![];
+        for (file, text) in texts {
+            write_file(&self.text_path(id, &file)?, &text)?;
+            files.push(file);
+        }
+        Ok(Renamed { files, skipped })
     }
 
     // ---- images
@@ -657,6 +702,109 @@ mod tests {
         assert!(l.images(&id).unwrap().is_empty() && l.read_source(&id, "start").is_err());
         l.delete_shot(&id, "one.png").unwrap();
         assert!(names(&l).is_empty());
+    }
+
+    #[test]
+    fn renaming_a_place_changes_every_use() {
+        let (t, l) = library("names");
+        let game = r#"format: 1
+name: My Game
+points:
+  boss: [640, 360]   # start of the fight
+  skill:
+    - [100, 600]
+    - [200, 600]
+areas:
+  card: { left: 10, top: 20, width: 100, height: 200 }
+images:
+  start: { in: card }
+  victory: { in: [0, 0, 300, 200] }
+always:
+  - see: start
+    tap: start
+  - when: see(start) && count(victory) > 0
+    do:
+      - tap: boss
+"#;
+        let id = l.add_game("g", game).unwrap();
+        let g = t.0.join("games/g");
+        let px = vec![90u8; 40 * 30 * 4];
+        for f in ["images/start.png", "images/victory.png", "shots/start.png"] {
+            find::save_rgba(&g.join(f), &px, 40, 30).unwrap();
+        }
+        let a = r#"name: A
+ask:
+  pic: { type: image, default: start }
+  times: { type: number, default: 2 }
+steps:
+  - tap: start            # start here
+  - wait_for: [start, victory]
+  - wait_gone: 'start'
+  - tap: "=if see(start) { \"start\" } else { \"victory\" }"
+  - repeat: times
+    until: see(start) || times > 1
+    do:
+      - tap: skill[1]
+  - stop: "Saw ${count(start)} start"
+  - run: b
+    with: { image: start, label: start }
+"#;
+        let b = "name: B\nask:\n  image: { type: image }\n  label: { type: text }\nsteps:\n  - wait_still: card\n  - swipe: boss\n    to: skill[2]\n  - repeat: 2\n    until: see(victory, card)\n    do:\n      - wait: 1\n";
+        for (f, text) in [("a.yaml", a), ("b.yaml", b), ("broken.yaml", "steps: [\n")] {
+            std::fs::write(g.join("scripts").join(f), text).unwrap();
+        }
+        let mistakes = |l: &Library, f: &str| l.check(&id, f, &l.read(&id, f).unwrap().text).unwrap().into_iter().filter(|p| !p.warning).map(|p| p.message).collect::<Vec<_>>();
+        assert!(mistakes(&l, "a.yaml").is_empty() && mistakes(&l, "b.yaml").is_empty(), "{:?}", mistakes(&l, "a.yaml"));
+
+        // Names that can't be used.
+        for (to, why) in [("victory", "already used"), ("times", "question called 'times'"), ("Big Start", "can't be used"), ("see", "can't be used")] {
+            let e = l.rename_place(&id, "start", to).unwrap_err();
+            assert!(e.contains(why), "{to}: {e}");
+        }
+        assert!(l.rename_place(&id, "nothing", "x").unwrap_err().contains("nothing called 'nothing'"));
+        assert!(g.join("images/start.png").exists(), "nothing changed");
+
+        // An image: its picture, its copy of the screenshot, the game file and the scripts.
+        let r = l.rename_place(&id, "start", "begin").unwrap();
+        assert_eq!((r.files, r.skipped), (vec!["game.yaml".to_string(), "a.yaml".into()], vec!["broken.yaml".to_string()]));
+        assert!(g.join("images/begin.png").exists() && !g.join("images/start.png").exists() && g.join("shots/begin.png").exists());
+        let text = |f: &str| l.read(&id, f).unwrap().text;
+        assert_eq!(text("game.yaml"), game.replace("  start: { in", "  begin: { in").replace("see: start\n    tap: start", "see: begin\n    tap: begin").replace("see(start) &&", "see(begin) &&"));
+        assert_eq!(
+            text("a.yaml"),
+            r#"name: A
+ask:
+  pic: { type: image, default: begin }
+  times: { type: number, default: 2 }
+steps:
+  - tap: begin            # start here
+  - wait_for: [begin, victory]
+  - wait_gone: 'begin'
+  - tap: "=if see(begin) { \"begin\" } else { \"victory\" }"
+  - repeat: times
+    until: see(begin) || times > 1
+    do:
+      - tap: skill[1]
+  - stop: "Saw ${count(begin)} start"
+  - run: b
+    with: { image: begin, label: start }
+"#
+        );
+        assert_eq!(text("b.yaml"), b);
+
+        // An area and a list of points.
+        l.rename_place(&id, "card", "hand").unwrap();
+        l.rename_place(&id, "skill", "skills").unwrap();
+        assert!(text("game.yaml").contains("  hand: { left: 10") && text("game.yaml").contains("begin: { in: hand }") && text("game.yaml").contains("  skills:\n    - [100, 600]"));
+        assert_eq!(text("b.yaml"), b.replace("card", "hand").replace("skill[", "skills["));
+        assert!(text("a.yaml").contains("- tap: skills[1]"));
+        assert!(mistakes(&l, "a.yaml").is_empty() && mistakes(&l, "b.yaml").is_empty(), "{:?} {:?}", mistakes(&l, "a.yaml"), mistakes(&l, "b.yaml"));
+        assert!(Pack::load(&g).problems.iter().all(|p| p.warning), "{:?}", Pack::load(&g).problems);
+        assert_eq!(l.rename_place(&id, "boss", "boss").unwrap().files.len(), 0, "the same name changes nothing");
+        // A game file that can't be read stops it before anything changes.
+        std::fs::write(g.join("game.yaml"), text("game.yaml") + "points: [\n").unwrap();
+        assert!(l.rename_place(&id, "begin", "go").is_err());
+        assert!(g.join("images/begin.png").exists() && text("a.yaml").contains("tap: begin "));
     }
 
     #[test]

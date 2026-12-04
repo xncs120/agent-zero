@@ -3,7 +3,5 @@ steps:
   - tap: start
   - tap: enemy[1]
   - tap: basic[1]
-  - pick: 1
-    from: reward
-    best: [crown, sword, shield, potion]
+  - tap: reward[2]
   - tap: next_room

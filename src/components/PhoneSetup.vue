@@ -50,12 +50,12 @@ onBeforeUnmount(() => {
     <div class="item">
       <span :class="status.filesAllowed ? 'good' : 'warn'">{{ status.filesAllowed ? "✓" : "○" }}</span>
       <span>File access<br /><span class="soft">Keeps games in a normal folder you can open.</span></span>
-      <button v-if="!status.filesAllowed" class="main" @click="open('files')">Allow</button>
+      <button :class="{ main: !status.filesAllowed }" @click="open('files')">{{ status.filesAllowed ? "Settings" : "Allow" }}</button>
     </div>
     <div class="item">
       <span :class="status.serviceOn ? 'good' : 'warn'">{{ status.serviceOn ? "✓" : "○" }}</span>
-      <span>Agent Zero service<br /><span class="soft">Takes screenshots and taps. Turn it on under Accessibility, installed apps.</span></span>
-      <button v-if="!status.serviceOn" class="main" @click="open('service')">Turn on</button>
+      <span>AgentZero service<br /><span class="soft">Takes screenshots and taps. Turn it on under Accessibility, installed apps.</span></span>
+      <button :class="{ main: !status.serviceOn }" @click="open('service')">{{ status.serviceOn ? "Settings" : "Turn on" }}</button>
     </div>
     <details v-if="!status.serviceOn">
       <summary>Android says "Restricted setting"?</summary>

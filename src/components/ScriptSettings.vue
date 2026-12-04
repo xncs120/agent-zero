@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { Plus, X } from "lucide-vue-next";
-// The script's name, its questions and its variables.
+import { Plus, Trash2 } from "lucide-vue-next";
+// The script's questions. Its name and longest run are changed from the script list.
 import { computed, ref } from "vue";
 import type { InputKind } from "../lib/backend";
 import { useEditor } from "../lib/editor";
@@ -55,10 +55,6 @@ function rename(section: "ask", from: string, e: Event) {
 
 <template>
   <div class="stack">
-    <div class="row">
-      <label class="field grow"><span>Name</span><input :value="view.name" maxlength="80" @change="ed.change((d) => d.setTop('name', value($event)))" /></label>
-      <label class="field limit"><span>Longest run (minutes)</span><input :value="view.top('limit') ?? ''" placeholder="180" inputmode="decimal" @change="ed.change((d) => d.setTop('limit', value($event) === '' ? '' : asValue(value($event))))" /></label>
-    </div>
     <p v-if="problem" class="bad">{{ problem }}</p>
 
     <section class="card">
@@ -74,7 +70,7 @@ function rename(section: "ask", from: string, e: Event) {
         <label v-if="e.type === 'yesno'" class="check"><input type="checkbox" :checked="e.default === true" @change="setAsk(name, e, 'default', ($event.target as HTMLInputElement).checked)" /> Yes at first</label>
         <label v-else class="field"><span>At first</span><input :value="Array.isArray(e.default) ? listText(e.default) : (e.default ?? '')" @change="setDefault(name, e, value($event))" /></label>
         <label v-if="e.type === 'choice'" class="field wide"><span>Choices</span><input :value="listText(e.options ?? [])" @change="setAsk(name, e, 'options', asList(value($event)) ?? e.options)" /></label>
-        <button class="plain icon danger" :aria-label="`Remove ${name}`" @click="ed.change((d) => d.setEntry('ask', name, undefined))"><X /></button>
+        <button class="plain icon danger" title="Delete" :aria-label="`Delete ${name}`" @click="ed.change((d) => d.setEntry('ask', name, undefined))"><Trash2 /></button>
       </div>
       <div><button @click="ed.change((d) => d.setEntry('ask', free('runs'), { type: 'number', default: 10, title: 'How many runs?' }))"><Plus />Question</button></div>
     </section>
@@ -83,9 +79,6 @@ function rename(section: "ask", from: string, e: Event) {
 </template>
 
 <style scoped>
-.limit {
-  flex: 0 0 180px;
-}
 /* Each setting keeps a usable width; the ones that don't fit move to the next line. */
 .entry {
   display: flex;

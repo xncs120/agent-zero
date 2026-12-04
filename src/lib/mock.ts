@@ -29,7 +29,8 @@ const files: Record<string, Record<string, string>> = fresh
   ? {}
   : {
       "star-rail": {
-        "game.yaml": "format: 1\nname: Star Rail\nrun_on:\n  pc: { exe: StarRail.exe }\npoints:\n  next: { right: 100, bottom: 40 }\nareas:\n  card: [[60, 90, 210, 300], [310, 90, 210, 300]]\n  wave: [820, 10, 40, 30]\n",
+        "game.yaml":
+          "format: 1\nname: Star Rail\nrun_on:\n  pc: { exe: StarRail.exe }\npoints:\n  next: { right: 100, bottom: 40 }\n  menu: [40, 40]\n  skill: [[100, 600], [200, 600], [300, 600]]\nareas:\n  card: [[60, 90, 210, 300], [310, 90, 210, 300]]\n  wave: [820, 10, 40, 30]\n  bottom_bar: { center: 0, bottom: 0, width: 900, height: 120 }\nimages:\n  start: { in: { right: 60, bottom: 40, width: 400, height: 200 } }\n  victory: { in: wave }\n",
         "farm.yaml": FARM,
         "broken.yaml": "name: Has a mistake\nsteps:\n  - tapp: start\n  - skill: { who: 4 }\n",
       },
@@ -165,6 +166,31 @@ export const mock: Backend = {
   },
   async deleteScript(g, f) {
     delete files[g][f];
+  },
+  async renamePlace(g, from, to) {
+    await wait(150);
+    const v = vocabulary(g);
+    if (to === from) return { files: [], skipped: [] };
+    if (!/^[a-z_][a-z0-9_]{0,39}$/.test(to)) throw `'${to}' can't be used as a name. Use small letters, digits and _, starting with a letter.`;
+    if ([...v.images, ...v.points.map((p) => p.name), ...v.areas.map((p) => p.name)].includes(to)) throw `'${to}' is already used. Choose another name.`;
+    // Roughly what the app does: whole words, not in comments, not function calls.
+    const word = new RegExp(`(?<![\\w.])${from}(?![\\w(])`, "g");
+    const changed: string[] = [];
+    for (const f of Object.keys(files[g])) {
+      const t = files[g][f]
+        .split("\n")
+        .map((l) => {
+          const c = l.search(/(^|\s)#/);
+          return c < 0 ? l.replace(word, to) : l.slice(0, c).replace(word, to) + l.slice(c);
+        })
+        .join("\n");
+      if (t === files[g][f]) continue;
+      files[g][f] = t;
+      version[key(g, f)] = String(++versions);
+      changed.push(f);
+    }
+    pictures[g] = (pictures[g] ?? []).map((n) => (n === from ? to : n)).sort();
+    return { files: changed, skipped: [] };
   },
   checkScript: async (g, f, t) => check(g, f, t),
   vocabulary: async (g) => vocabulary(g),

@@ -58,13 +58,20 @@ export interface ImageEntry {
   near: boolean;
   shot: boolean;
 }
+/** What renaming an image, point or area changed. */
+export interface Renamed {
+  /** game.yaml and the scripts that use the name. */
+  files: string[];
+  /** Scripts that can't be read, so they still use the old name. */
+  skipped: string[];
+}
 export interface ShotInfo {
   name: string;
   time: number;
   bytes: number;
 }
 
-export type Field = "none" | "target" | "images" | "area" | "names" | "number" | "seconds" | "formula" | "text" | "key" | "yesNo" | "vars" | "script" | "choice";
+export type Field = "target" | "images" | "area" | "names" | "number" | "seconds" | "formula" | "text" | "key" | "yesNo" | "vars" | "script" | "choice";
 export interface Setting {
   key: string;
   title: string;
@@ -170,6 +177,8 @@ export interface Backend {
   deleteScript(game: string, file: string): Promise<void>;
   checkScript(game: string, file: string, text: string): Promise<Problem[]>;
   vocabulary(game: string): Promise<Vocabulary>;
+  /** Renames an image, point or area, in game.yaml and every script that uses it. */
+  renamePlace(game: string, from: string, to: string): Promise<Renamed>;
 
   listImages(game: string): Promise<ImageEntry[]>;
   readImage(game: string, name: string): Promise<ArrayBuffer>;
@@ -214,6 +223,7 @@ const real: Backend = {
   renameScript: (game, file, to) => invoke("rename_script", { game, file, to }),
   deleteScript: (game, file) => invoke("delete_script", { game, file }),
   checkScript: (game, file, text) => invoke("check_script", { game, file, text }),
+  renamePlace: (game, from, to) => invoke("rename_place", { game, from, to }),
   vocabulary: (game) => invoke("vocabulary", { game }),
   listImages: (game) => invoke("list_images", { game }),
   readImage: (game, name) => invoke("read_image", { game, name }),

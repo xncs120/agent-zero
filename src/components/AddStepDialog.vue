@@ -4,11 +4,9 @@ import type { Vocabulary } from "../lib/backend";
 import { GROUPS, colour } from "../lib/editor";
 import ModalBox from "./ModalBox.vue";
 
-const props = defineProps<{ words: Vocabulary; inLoop: boolean }>();
+const props = defineProps<{ words: Vocabulary }>();
 const emit = defineEmits<{ close: []; choose: [name: string] }>();
-const groups = computed(() =>
-  GROUPS.map((g) => ({ name: g, steps: props.words.steps.filter((s) => s.group === g && (s.name !== "break" || props.inLoop)) })).filter((g) => g.steps.length),
-);
+const groups = computed(() => GROUPS.map((g) => ({ name: g, steps: props.words.steps.filter((s) => s.group === g) })).filter((g) => g.steps.length));
 </script>
 
 <template>

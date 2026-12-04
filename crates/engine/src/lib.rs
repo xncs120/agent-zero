@@ -10,6 +10,7 @@ mod frame;
 pub mod library;
 mod matcher;
 pub mod place;
+mod rename;
 pub mod run;
 mod scale;
 pub mod script;

@@ -2,6 +2,7 @@
 
 use crate::find::{MIN_COLOUR, MIN_SCORE};
 use crate::place::{Area, LineError, Point, Slots};
+use crate::rename::{self, Spot, Use};
 use crate::spec;
 use crate::yaml::{self, Entry, Kind, Node};
 use rhai::{Dynamic, Engine, INT, Scope};
@@ -59,14 +60,6 @@ pub struct Step {
     pub op: Op,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Dir {
-    Up,
-    Down,
-    Left,
-    Right,
-}
-
 #[derive(Clone, Debug)]
 pub struct Patience {
     pub timeout: Val,
@@ -77,15 +70,13 @@ pub struct Patience {
 pub enum Op {
     Tap(Target, Patience),
     Hold(Target, Val, Patience),
-    Swipe { from: Target, to: Option<Target>, dir: Dir, seconds: Val },
+    Swipe { from: Target, to: Target, seconds: Val },
     Key(Rc<str>, Val),
     Wait(Val),
     WaitFor(Vec<NameRef>, Patience),
     WaitGone(Vec<NameRef>, Patience),
     WaitStill(Option<Rc<str>>, Val, Patience),
     Repeat { times: Val, until: Option<Rc<str>>, body: Vec<Step> },
-    Break,
-    Pick { count: Val, from: Rc<str>, best: Val, skip: Vec<NameRef> },
     Run(Rc<str>, Vec<(Rc<str>, Val)>),
     Stop(Rc<str>),
 }
@@ -231,9 +222,18 @@ struct Checker {
     scripts: BTreeSet<String>,
     /// The script's questions, which formulas may use.
     vars: Vec<Rc<str>>,
-    /// Loops around the current step, for `break`.
-    loops: usize,
     rhai: Engine,
+    /// Set while finding the values that use a name that is about to change.
+    renaming: Option<Renaming>,
+}
+
+struct Renaming {
+    from: String,
+    to: String,
+    /// The questions of type image in each script: answers to them in `run … with` are names.
+    image_asks: BTreeMap<String, BTreeSet<String>>,
+    /// By file.
+    found: Vec<(Rc<str>, Spot)>,
 }
 
 impl Checker {
@@ -248,8 +248,27 @@ impl Checker {
             areas: BTreeMap::new(),
             scripts,
             vars: vec![],
-            loops: 0,
             rhai,
+            renaming: None,
+        }
+    }
+
+    /// While renaming: remembers a value that uses the old name.
+    fn uses(&mut self, n: &Node, how: Use) {
+        let file = self.file.clone();
+        if let (Some(r), Kind::Str(v)) = (&mut self.renaming, &n.kind)
+            && how.apply(v, &r.from, &r.to) != *v
+        {
+            r.found.push((file, Spot { at: n.at, how, value: v.clone() }));
+        }
+    }
+    /// While renaming: remembers where the old name is given to an image, point or area.
+    fn names_here(&mut self, e: &Entry) {
+        let file = self.file.clone();
+        if let Some(r) = &mut self.renaming
+            && e.key == r.from
+        {
+            r.found.push((file, Spot { at: e.key_at, how: Use::Name, value: e.key.clone() }));
         }
     }
 
@@ -343,6 +362,7 @@ impl Checker {
     }
     /// Settings that are always formulas. A leading = is allowed but not needed.
     fn always_formula(&mut self, n: &Node) -> Rc<str> {
+        self.uses(n, Use::Formula);
         match n.as_text() {
             Some(t) => self.formula(t.strip_prefix('=').unwrap_or(&t), n.line),
             None => {
@@ -360,7 +380,10 @@ impl Checker {
             Kind::Int(i) => Val::Fixed((*i as INT).into()),
             Kind::Float(f) => Val::Fixed((*f).into()),
             Kind::Str(s) => match s.strip_prefix('=') {
-                Some(f) => Val::Formula(self.formula(f, n.line)),
+                Some(f) => {
+                    self.uses(n, Use::Formula);
+                    Val::Formula(self.formula(f, n.line))
+                }
                 None => Val::Fixed(s.clone().into()),
             },
             Kind::Seq(v) => Val::List(v.iter().map(|x| self.val(x)).collect()),
@@ -426,8 +449,12 @@ impl Checker {
             return None;
         };
         Some(match t.strip_prefix('=') {
-            Some(f) => NameRef::Formula(self.formula(f, n.line)),
+            Some(f) => {
+                self.uses(n, Use::Formula);
+                NameRef::Formula(self.formula(f, n.line))
+            }
             None => {
+                self.uses(n, Use::Name);
                 self.image(&t, n.line);
                 NameRef::Name(t.into())
             }
@@ -445,6 +472,7 @@ impl Checker {
     }
     /// The name of one area that is not a list.
     fn area(&mut self, n: &Node) -> Option<Rc<str>> {
+        self.uses(n, Use::Name);
         let name = n.as_text().unwrap_or_default();
         match self.areas.get(name.as_str()) {
             Some(shape) if shape.is_empty() => return Some(name.into()),
@@ -460,6 +488,7 @@ impl Checker {
         if matches!(n.kind, Kind::Seq(_) | Kind::Map(_)) {
             return self.keep(Point::parse(n)).map(Target::At);
         }
+        self.uses(n, Use::Target);
         let Some(t) = n.as_text() else {
             self.bad(n.line, "What to tap is missing here.");
             return None;
@@ -468,9 +497,13 @@ impl Checker {
             return Some(Target::Formula(self.formula(f, n.line)));
         }
         let base = t.split('[').next().unwrap_or("").trim().to_string();
-        if !self.is_place(&base) {
-            let h = hint(&base, self.names());
-            self.bad(n.line, format!("No image, point or area is called '{base}'.{h}"));
+        if !self.images.contains(base.as_str()) && !self.points.contains_key(base.as_str()) {
+            if self.areas.contains_key(base.as_str()) {
+                self.bad(n.line, format!("'{base}' is an area, but an image or point is needed here."));
+            } else {
+                let h = hint(&base, self.images.iter().chain(self.points.keys()).map(|s| &**s));
+                self.bad(n.line, format!("No image or point is called '{base}'.{h}"));
+            }
             return None;
         }
         let mut index = vec![];
@@ -492,7 +525,7 @@ impl Checker {
         if !rest.is_empty() {
             self.bad(n.line, format!("'{rest}' at the end of '{t}' can't be understood."));
         }
-        let shape = self.points.get(base.as_str()).or(self.areas.get(base.as_str())).cloned().unwrap_or_default();
+        let shape = self.points.get(base.as_str()).cloned().unwrap_or_default();
         if shape.len() != index.len() {
             let example: String = shape.iter().map(|_| "[1]").collect();
             let msg = match (shape.len(), index.len()) {
@@ -537,15 +570,9 @@ impl Checker {
             }
             (None, Some(first)) => {
                 let line = first.line;
-                self.step(&Node { line, kind: Kind::Map(rest) }).into_iter().collect()
+                self.step(&Node { line, kind: Kind::Map(rest), at: Default::default() }).into_iter().collect()
             }
         }
-    }
-    fn in_loop<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
-        self.loops += 1;
-        let r = f(self);
-        self.loops -= 1;
-        r
     }
     fn rules(&mut self, n: &Node) -> Vec<Rule> {
         if !matches!(n.kind, Kind::Seq(_)) || n.items().is_empty() {
@@ -584,7 +611,6 @@ impl Checker {
         let done = |c: &Checker, op| Some(Step { file: c.file.clone(), line, op });
         if let Kind::Str(s) = &n.kind {
             return match s.as_str() {
-                "break" => self.break_step(line).and_then(|op| done(self, op)),
                 "stop" => done(self, Op::Stop("".into())),
                 _ if spec::step(s).is_some() => {
                     self.bad(line, format!("'{s}' needs a value, like '{s}: …'."));
@@ -632,13 +658,6 @@ impl Checker {
         done(self, op)
     }
 
-    fn break_step(&mut self, line: usize) -> Option<Op> {
-        if self.loops == 0 {
-            self.bad(line, "'break' only works inside repeat.");
-        }
-        Some(Op::Break)
-    }
-
     fn op(&mut self, name: &str, v: &Node, n: &Node, own: &[&str]) -> Option<Op> {
         Some(match name {
             "tap" => {
@@ -652,29 +671,15 @@ impl Checker {
             }
             "swipe" => {
                 let from = self.target(v);
-                let to = n.get("to").map(|t| self.target(t));
-                let dir = match n.get("dir").map(|d| (d.as_text().unwrap_or_default(), d.line)) {
-                    None => Dir::Up,
-                    Some((d, line)) => match d.as_str() {
-                        "up" => Dir::Up,
-                        "down" => Dir::Down,
-                        "left" => Dir::Left,
-                        "right" => Dir::Right,
-                        _ => {
-                            self.bad(line, "'dir' must be up, down, left or right.");
-                            Dir::Up
-                        }
-                    },
+                let to = match n.get("to") {
+                    Some(t) => self.target(t),
+                    None => {
+                        self.bad(n.line, "Add 'to': where the swipe ends.");
+                        None
+                    }
                 };
                 let seconds = self.number_or(n.get("seconds"), "The swiping time", 0.05, 0.5);
-                let from = from?;
-                if to.is_none()
-                    && let Target::Named(base, _) = &from
-                    && !self.areas.contains_key(base)
-                {
-                    self.bad(n.line, "Swipe across an area, or add 'to' for the end point.");
-                }
-                Op::Swipe { from, to: to.flatten(), dir, seconds }
+                Op::Swipe { from: from?, to: to?, seconds }
             }
             "key" => {
                 let k = v.as_text().unwrap_or_default();
@@ -697,41 +702,7 @@ impl Checker {
             "repeat" => {
                 let times = self.number(v, "The number of times", 0.0);
                 let until = n.get("until").map(|u| self.always_formula(u));
-                Op::Repeat { times, until, body: self.in_loop(|c| c.body(n, own)) }
-            }
-            "break" => return self.break_step(n.line),
-            "pick" => {
-                let count = self.number(v, "The number", 0.0);
-                let from = match n.get("from") {
-                    None => {
-                        self.bad(n.line, "'pick' needs 'from': a list of areas.");
-                        None
-                    }
-                    Some(f) => {
-                        let name = f.as_text().unwrap_or_default();
-                        match self.areas.get(name.as_str()).map(|s| s.len()) {
-                            Some(1) => Some(Rc::from(name)),
-                            Some(_) => {
-                                self.bad(f.line, format!("'{name}' must be a simple list of areas."));
-                                None
-                            }
-                            None => {
-                                let h = hint(&name, self.areas.keys().map(|s| &**s));
-                                self.bad(f.line, format!("There is no list of areas called '{name}'.{h}"));
-                                None
-                            }
-                        }
-                    }
-                };
-                let best = match n.get("best") {
-                    None => {
-                        self.bad(n.line, "'pick' needs 'best': images in order, best first.");
-                        Val::List(vec![])
-                    }
-                    Some(b) => self.name_tree(b),
-                };
-                let skip = n.get("skip").map(|s| self.image_list(s)).unwrap_or_default();
-                Op::Pick { count, from: from?, best, skip }
+                Op::Repeat { times, until, body: self.body(n, own) }
             }
             "run" => {
                 let mut f = v.as_text().unwrap_or_default();
@@ -744,13 +715,22 @@ impl Checker {
                     let h = hint(f.trim_end_matches(".yaml"), self.scripts.iter().map(|s| s.trim_end_matches(".yaml")));
                     self.bad(v.line, format!("There is no script called '{}'.{h}", f.trim_end_matches(".yaml")));
                 }
-                Op::Run(f.into(), n.get("with").map(|w| self.vars_map(w)).unwrap_or_default())
+                let with = n.get("with").map(|w| self.vars_map(w)).unwrap_or_default();
+                // Answers to image questions are names.
+                let images = self.renaming.as_ref().and_then(|r| r.image_asks.get(&f).cloned()).unwrap_or_default();
+                for e in n.get("with").map(|w| w.entries()).unwrap_or_default() {
+                    if images.contains(&e.key) {
+                        self.uses(&e.value, Use::Name);
+                    }
+                }
+                Op::Run(f.into(), with)
             }
             "stop" => {
                 let t = v.as_text().unwrap_or_default();
                 if !v.is_null() && v.as_text().is_none() {
                     self.bad(v.line, "A text belongs here.");
                 }
+                self.uses(v, Use::Text);
                 self.text(&t, v.line);
                 Op::Stop(t.into())
             }
@@ -769,17 +749,6 @@ impl Checker {
                 }
                 None => return self.bad(line, "A } is missing after ${."),
             }
-        }
-    }
-    /// Images in lists that may be nested once, or a formula.
-    fn name_tree(&mut self, n: &Node) -> Val {
-        match &n.kind {
-            Kind::Seq(v) => Val::List(v.iter().map(|x| self.name_tree(x)).collect()),
-            Kind::Str(s) if !s.starts_with('=') => {
-                self.image(s, n.line);
-                self.val(n)
-            }
-            _ => self.val(n),
         }
     }
     fn new_var(&mut self, name: &str, line: usize) {
@@ -857,6 +826,9 @@ impl Checker {
                 self.bad(e.line, format!("'{}' needs options to choose from.", e.key));
             }
             if let Some(d) = v.get("default") {
+                if input.kind == InputKind::Image {
+                    self.uses(d, Use::Name);
+                }
                 let val = self.val(d);
                 self.fits(&input, &val, d.line);
                 input.default = Some(val);
@@ -865,6 +837,93 @@ impl Checker {
         }
         out
     }
+}
+
+impl Checker {
+    /// Reads a script after the game's files. Its mistakes end up in `problems`.
+    fn script(&mut self, file: &str, text: &str) -> Option<Script> {
+        self.file = file.into();
+        self.vars.clear();
+        let n = match yaml::parse(text) {
+            Ok(n) => n,
+            Err(e) => {
+                self.bad(e.line, e.message);
+                return None;
+            }
+        };
+        if !n.is_null() && !matches!(n.kind, Kind::Map(_)) {
+            self.bad(n.line, "A script starts with 'name:' and 'steps:'.");
+        }
+        self.only(&n, &["name", "ask", "limit", "steps"], "a script");
+        let name = n.get("name").and_then(|t| t.as_text()).unwrap_or_else(|| file.trim_end_matches(".yaml").into());
+        let ask = self.inputs(n.get("ask"));
+        self.vars.extend(ask.iter().map(|i| i.name.clone()));
+        let limit = match n.get("limit") {
+            None => 180.0,
+            Some(l) => l.as_num().filter(|v| *v > 0.0).unwrap_or_else(|| {
+                self.bad(l.line, "'limit' is the longest run in minutes.");
+                180.0
+            }),
+        };
+        let steps = match n.get("steps") {
+            Some(s) => self.steps(s),
+            None => vec![],
+        };
+        Some(Script { file: file.into(), name, ask, limit, steps })
+    }
+}
+
+/// What renaming an image, point or area changes in the game's files.
+pub struct RenamePlan {
+    /// The new text of each file that uses the name: game.yaml or a script.
+    pub texts: Vec<(String, String)>,
+    /// Scripts that can't be read, which keep the old name.
+    pub skipped: Vec<String>,
+}
+
+/// What renaming the image, point or area `from` to `to` changes in the game's files.
+pub fn rename_plan(dir: &Path, from: &str, to: &str) -> Result<RenamePlan, String> {
+    let game = std::fs::read_to_string(dir.join(GAME_FILE)).map_err(|e| format!("game.yaml can't be read: {e}"))?;
+    if let Err(e) = yaml::parse(&game) {
+        return Err(format!("game.yaml has a mistake on line {}, so names in it can't be changed. Fix it first.", e.line));
+    }
+    let files = script_files(dir);
+    let mut scripts = vec![];
+    let mut image_asks = BTreeMap::new();
+    let mut skipped = vec![];
+    for f in &files {
+        let Ok(text) = std::fs::read_to_string(dir.join(SCRIPTS_DIR).join(f)) else {
+            skipped.push(f.clone());
+            continue;
+        };
+        let Ok(n) = yaml::parse(&text) else {
+            skipped.push(f.clone());
+            continue;
+        };
+        let asks = n.get("ask").map(|a| a.entries()).unwrap_or_default();
+        if asks.iter().any(|e| e.key == to) {
+            return Err(format!("The script '{}' has a question called '{to}'. Choose another name.", f.trim_end_matches(".yaml")));
+        }
+        let images = asks.iter().filter(|e| e.value.get("type").and_then(|t| t.as_text()).as_deref() == Some("image")).map(|e| e.key.clone()).collect();
+        image_asks.insert(f.clone(), images);
+        scripts.push((f.clone(), text));
+    }
+    let mut c = Checker::new(files.iter().cloned().collect());
+    c.renaming = Some(Renaming { from: from.into(), to: to.into(), image_asks, found: vec![] });
+    Pack::load_into(dir, Some((GAME_FILE, &game)), &mut c);
+    for (f, text) in &scripts {
+        c.script(f, text);
+    }
+    let found = c.renaming.take().map(|r| r.found).unwrap_or_default();
+    let mut out = vec![];
+    for (file, text) in std::iter::once((GAME_FILE.to_string(), game)).chain(scripts) {
+        let mine: Vec<&Spot> = found.iter().filter(|(f, _)| **f == *file).map(|(_, s)| s).collect();
+        let changed = rename::apply(&text, &mine, from, to);
+        if changed != text {
+            out.push((file, changed));
+        }
+    }
+    Ok(RenamePlan { texts: out, skipped })
 }
 
 // ------------------------------------------------------------------------------------ loading
@@ -895,6 +954,11 @@ impl Pack {
     /// `instead` replaces the text of one file.
     fn load_with(dir: &Path, instead: Option<(&str, &str)>) -> (Pack, Checker) {
         let mut c = Checker::new(script_files(dir).into_iter().collect());
+        let pack = Pack::load_into(dir, instead, &mut c);
+        (pack, c)
+    }
+
+    fn load_into(dir: &Path, instead: Option<(&str, &str)>, c: &mut Checker) -> Pack {
         let mut pack = Pack {
             dir: dir.to_path_buf(),
             name: dir.file_name().unwrap_or_default().to_string_lossy().into_owned(),
@@ -917,15 +981,15 @@ impl Pack {
                 c.warn(1, format!("The image '{file}' can't be used. Rename it with small letters, digits and _."));
             }
         }
-        let game = read_yaml(&mut c, dir, GAME_FILE, true, instead);
+        let game = read_yaml(c, dir, GAME_FILE, true, instead);
         if let Some(g) = &game {
-            pack.read_game(g, &mut c);
+            pack.read_game(g, c);
         }
         if let Some(r) = game.as_ref().and_then(|g| g.get("always")).filter(|r| !r.is_null()) {
             pack.always = c.rules(r);
         }
         pack.problems = std::mem::take(&mut c.problems);
-        (pack, c)
+        pack
     }
 
     fn read_game(&mut self, g: &Node, c: &mut Checker) {
@@ -967,6 +1031,7 @@ impl Pack {
             }
         }
         for e in g.get("points").map(|p| p.entries()).unwrap_or_default() {
+            c.names_here(e);
             c.new_var(&e.key, e.line);
             if let Some(p) = c.keep(Slots::parse(&e.value, Point::parse)) {
                 c.points.insert(e.key.as_str().into(), p.shape());
@@ -974,6 +1039,7 @@ impl Pack {
             }
         }
         for e in g.get("areas").map(|p| p.entries()).unwrap_or_default() {
+            c.names_here(e);
             c.new_var(&e.key, e.line);
             if let Some(a) = c.keep(Slots::parse(&e.value, Area::parse)) {
                 c.areas.insert(e.key.as_str().into(), a.shape());
@@ -981,6 +1047,10 @@ impl Pack {
             }
         }
         for e in g.get("images").map(|p| p.entries()).unwrap_or_default() {
+            c.names_here(e);
+            if let Some(i) = e.value.get("in") {
+                c.uses(i, Use::Name);
+            }
             c.only(&e.value, &["in", "score", "colour"], "an image");
             let Some(info) = self.images.get_mut(e.key.as_str()) else {
                 let h = hint(&e.key, c.images.iter().map(|s| &**s));
@@ -1037,33 +1107,7 @@ impl Script {
     /// Reads a script's text. Returns it when it can run, and everything worth saying about it.
     pub fn parse(dir: &Path, file: &str, text: &str) -> (Pack, Option<Script>, Vec<Problem>) {
         let (pack, mut c) = Pack::load_with(dir, None);
-        c.file = file.into();
-        let mut script = None;
-        match yaml::parse(text) {
-            Err(e) => c.bad(e.line, e.message),
-            Ok(n) => {
-                if !n.is_null() && !matches!(n.kind, Kind::Map(_)) {
-                    c.bad(n.line, "A script starts with 'name:' and 'steps:'.");
-                }
-                c.only(&n, &["name", "ask", "limit", "steps"], "a script");
-                let name = n.get("name").and_then(|t| t.as_text()).unwrap_or_else(|| file.trim_end_matches(".yaml").into());
-                let ask = c.inputs(n.get("ask"));
-                let names: Vec<Rc<str>> = ask.iter().map(|i| i.name.clone()).collect();
-                c.vars.extend(names);
-                let limit = match n.get("limit") {
-                    None => 180.0,
-                    Some(l) => l.as_num().filter(|v| *v > 0.0).unwrap_or_else(|| {
-                        c.bad(l.line, "'limit' is the longest run in minutes.");
-                        180.0
-                    }),
-                };
-                let steps = match n.get("steps") {
-                    Some(s) => c.steps(s),
-                    None => vec![],
-                };
-                script = Some(Script { file: file.into(), name, ask, limit, steps });
-            }
-        }
+        let script = c.script(file, text);
         let mut problems = std::mem::take(&mut c.problems);
         problems.extend(pack.problems.iter().cloned());
         let ok = problems.iter().all(|p| p.warning);

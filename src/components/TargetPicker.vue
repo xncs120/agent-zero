@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { Camera } from "lucide-vue-next";
-// Chooses an image, point or area, or makes a new one from the screen.
+// Chooses an image or point, or makes a new one from the screen.
 import { computed, ref } from "vue";
 import type { PlaceInfo, Vocabulary } from "../lib/backend";
 import CaptureDialog from "./CaptureDialog.vue";
 import ModalBox from "./ModalBox.vue";
 import ThumbImage from "./ThumbImage.vue";
 
-const props = defineProps<{ game: string; words: Vocabulary; kinds: ("image" | "point" | "area")[]; many?: boolean; chosen?: string[] }>();
+const props = defineProps<{ game: string; words: Vocabulary; kinds: ("image" | "point")[]; many?: boolean; chosen?: string[] }>();
 const emit = defineEmits<{ close: []; choose: [names: string[]]; made: [] }>();
 
 const filter = ref("");
@@ -18,10 +18,7 @@ const index = ref<string[]>([]);
 
 const fits = (n: string) => !filter.value || n.includes(filter.value.toLowerCase());
 const images = computed(() => (props.kinds.includes("image") ? props.words.images.filter(fits) : []));
-const places = computed(() => [
-  ...(props.kinds.includes("point") ? props.words.points.map((p) => ({ ...p, kind: "point" })) : []),
-  ...(props.kinds.includes("area") ? props.words.areas.map((p) => ({ ...p, kind: "area" })) : []),
-].filter((p) => fits(p.name)));
+const places = computed(() => (props.kinds.includes("point") ? props.words.points.map((p) => ({ ...p, kind: "point" })) : []).filter((p) => fits(p.name)));
 
 function choose(name: string) {
   if (!props.many) return emit("choose", [name]);

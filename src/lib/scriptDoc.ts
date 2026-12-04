@@ -292,16 +292,14 @@ export function summary(v: StepView): string {
 export function newStep(name: string, words: Vocabulary): unknown {
   const spec = words.steps.find((s) => s.name === name)!;
   switch (name) {
-    case "break":
-      return "break";
     case "repeat":
       return { repeat: 3, do: [] };
-    case "pick":
-      return { pick: 1, from: words.areas.find((a) => a.shape.length === 1)?.name ?? "", best: [] };
     case "wait":
       return { wait: 1 };
     case "wait_still":
       return { wait_still: null };
+    case "swipe":
+      return { swipe: "", to: "" };
     default:
       return { [name]: spec.main.kind === "images" ? [] : "" };
   }

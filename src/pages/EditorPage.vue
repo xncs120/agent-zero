@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { Pencil, Play, Redo2, Undo2 } from "lucide-vue-next";
+import { Play, Redo2, Undo2 } from "lucide-vue-next";
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
 import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
 import AddStepDialog from "../components/AddStepDialog.vue";
-import RenameDialog from "../components/RenameDialog.vue";
 import RunDialog from "../components/RunDialog.vue";
 import ScriptSettings from "../components/ScriptSettings.vue";
 import StepList from "../components/StepList.vue";
@@ -33,8 +32,6 @@ const tab = ref<"steps" | "settings" | "yaml">("steps");
 const wanted = ref(0);
 const adding = shallowRef<{ list: ListRef; index: number } | null>(null);
 const asking = shallowRef<AskInfo[] | null>(null);
-const renaming = ref(false);
-const renameProblem = ref("");
 
 const view = computed(() => new ScriptView(openDoc(text.value), words.value));
 const broken = computed(() => view.value.open.error);
@@ -185,27 +182,6 @@ function show(p: Problem) {
   } else if (p.file.endsWith(".yaml")) router.push(`/game/${props.game}/edit/${p.file}?line=${p.line}`);
 }
 
-// ---- renaming
-async function rename(name: string, to: string) {
-  renameProblem.value = "";
-  if (name !== view.value.name) change((v) => v.setTop("name", name));
-  typed.flush();
-  save.cancel();
-  await store();
-  if (to !== props.file) {
-    try {
-      const file = await b.renameScript(props.game, props.file, to);
-      renaming.value = false;
-      await router.replace(`/game/${props.game}/edit/${file}`);
-      return;
-    } catch (e) {
-      renameProblem.value = errorText(e);
-      return;
-    }
-  }
-  renaming.value = false;
-}
-
 // ---- running
 async function start() {
   save.cancel();
@@ -265,7 +241,6 @@ watch(() => route.query.line, aim);
   <div class="page">
     <div class="row">
       <h1 class="grow cut" :title="isScript ? file : undefined">{{ title }}</h1>
-      <button v-if="isScript" class="icon" :disabled="!!broken || conflict" title="Rename" aria-label="Rename" @click="(renaming = true), (renameProblem = '')"><Pencil /></button>
       <span class="soft" aria-live="polite">{{ saved === "yes" ? "Saved" : saved === "busy" ? "Saving…" : "Not saved yet" }}</span>
       <button class="icon" :disabled="!past.length" title="Undo (Ctrl+Z)" aria-label="Undo" @click="undo"><Undo2 /></button>
       <button class="icon" :disabled="!future.length" title="Redo (Ctrl+Y)" aria-label="Redo" @click="redo"><Redo2 /></button>
@@ -279,7 +254,7 @@ watch(() => route.query.line, aim);
     </div>
 
     <div class="tabs" role="tablist">
-      <button v-for="t in isScript ? (['steps', 'settings', 'yaml'] as const) : (['yaml'] as const)" :key="t" role="tab" :aria-selected="tab === t" @click="tab = t">{{ { steps: "Steps", settings: "Settings", yaml: "YAML" }[t] }}</button>
+      <button v-for="t in isScript ? (['steps', 'settings', 'yaml'] as const) : (['yaml'] as const)" :key="t" role="tab" :aria-selected="tab === t" @click="tab = t">{{ { steps: "Steps", settings: "Additional", yaml: "YAML" }[t] }}</button>
       <span class="grow" />
       <span v-if="loaded && errors" class="bad num">{{ errors }} {{ errors === 1 ? "mistake" : "mistakes" }}</span>
       <span v-else-if="loaded" class="good">No mistakes</span>
@@ -305,8 +280,7 @@ watch(() => route.query.line, aim);
       </ul>
     </template>
 
-    <AddStepDialog v-if="adding" :words="words" :in-loop="adding.list.path.length > 1" @close="adding = null" @choose="add" />
-    <RenameDialog v-if="renaming" :name="view.name || file.replace(/\.yaml$/, '')" :file="file" :problem="renameProblem" @close="renaming = false" @save="rename" />
+    <AddStepDialog v-if="adding" :words="words" @close="adding = null" @choose="add" />
     <RunDialog v-if="asking" :name="view.name" :asks="asking" :images="words.images" @close="asking = null" @run="answered" />
   </div>
 </template>

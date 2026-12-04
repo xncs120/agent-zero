@@ -4,7 +4,7 @@ import { computed, onMounted, ref, shallowRef, watch } from "vue";
 import { useRouter } from "vue-router";
 import ConfirmBox from "../components/ConfirmBox.vue";
 import ModalBox from "../components/ModalBox.vue";
-import RenameDialog from "../components/RenameDialog.vue";
+import EditScriptDialog from "../components/EditScriptDialog.vue";
 import RunDialog from "../components/RunDialog.vue";
 import { errorText, onPc, useBackend, when } from "../lib/app";
 import type { GameInfo, ScriptInfo } from "../lib/backend";
@@ -23,8 +23,9 @@ const adding = ref(false);
 const newName = ref("");
 const asking = shallowRef<ScriptInfo | null>(null);
 const deleting = shallowRef<ScriptInfo | null>(null);
-const renaming = shallowRef<ScriptInfo | null>(null);
-const renameProblem = ref("");
+/** The script being edited, with its longest run as written. */
+const editing = shallowRef<{ script: ScriptInfo; limit: string } | null>(null);
+const editProblem = ref("");
 const images = shallowRef<string[]>([]);
 
 const busy = computed(() => run.current.value !== null);
@@ -67,22 +68,38 @@ async function duplicate(s: ScriptInfo) {
     await refresh();
   });
 }
-async function rename(name: string, to: string) {
-  const s = renaming.value!;
-  renameProblem.value = "";
+async function edit(s: ScriptInfo) {
+  await act(async () => {
+    const { doc } = openDoc((await b.readFile(props.game, s.file)).text);
+    const limit = doc.errors.length ? undefined : doc.get("limit");
+    editProblem.value = "";
+    editing.value = { script: s, limit: limit === undefined || limit === null ? "" : String(limit) };
+  });
+}
+async function saveEdit(name: string, to: string, limit: string) {
+  const { script: s, limit: limitBefore } = editing.value!;
+  editProblem.value = "";
   try {
-    if (name !== s.name) {
+    if (name !== s.name || limit !== limitBefore) {
       const f = await b.readFile(props.game, s.file);
       const { doc } = openDoc(f.text);
-      if (doc.errors.length) throw "The script's YAML can't be read, so its name can't be changed. Fix it in the editor first.";
+      if (doc.errors.length) throw "The script's YAML can't be read, so only its file name can be changed. Fix it in the editor first.";
       doc.set("name", name);
+      if (limit === "") doc.delete("limit");
+      else if (doc.has("limit")) doc.set("limit", Number(limit));
+      else {
+        // Keep the usual order: name, ask, limit, steps.
+        const root = doc.contents as unknown as { items: { key: unknown }[] };
+        const at = root.items.findIndex((p) => String((p.key as { value?: unknown })?.value ?? p.key) === "steps");
+        root.items.splice(at < 0 ? root.items.length : at, 0, doc.createPair("limit", Number(limit)) as never);
+      }
       await b.writeFile(props.game, s.file, docText(doc), f.version);
     }
     if (to !== s.file) await b.renameScript(props.game, s.file, to);
-    renaming.value = null;
+    editing.value = null;
     await refresh();
   } catch (e) {
-    renameProblem.value = errorText(e);
+    editProblem.value = errorText(e);
   }
 }
 async function remove() {
@@ -139,7 +156,7 @@ watch(() => props.game, refresh);
           <button class="main icon" :disabled="busy || s.problems > 0 || !(onPc() ? info?.pc : info?.phone)" title="Run" aria-label="Run" @click="start(s)"><Play /></button>
         </div>
         <div class="row">
-          <button class="icon" title="Rename" aria-label="Rename" @click="(renaming = s), (renameProblem = '')"><Pencil /></button>
+          <button class="icon" title="Edit script" aria-label="Edit script" @click="edit(s)"><Pencil /></button>
           <button class="icon" title="Duplicate" aria-label="Duplicate" @click="duplicate(s)"><Copy /></button>
           <button class="icon danger" title="Delete" aria-label="Delete" @click="deleting = s"><Trash2 /></button>
         </div>
@@ -155,7 +172,7 @@ watch(() => props.game, refresh);
         <button class="main" :disabled="!newName.trim()" @click="add">Create</button>
       </template>
     </ModalBox>
-    <RenameDialog v-if="renaming" :name="renaming.name" :file="renaming.file" :problem="renameProblem" @close="renaming = null" @save="rename" />
+    <EditScriptDialog v-if="editing" :name="editing.script.name" :file="editing.script.file" :limit="editing.limit" :problem="editProblem" @close="editing = null" @save="saveEdit" />
     <RunDialog v-if="asking" :name="asking.name" :asks="asking.asks" :images="images" @close="asking = null" @run="answered" />
     <ConfirmBox v-if="deleting" title="Delete this script?" :text="`${deleting.name} moves to the trash folder inside Agent Zero's folder.`" action="Delete" @close="deleting = null" @yes="remove" />
   </div>

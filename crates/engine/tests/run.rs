@@ -128,13 +128,16 @@ fn tap_gives_up_after_its_time() {
 }
 
 #[test]
-fn points_areas_slots_holds_and_swipes() {
+fn points_slots_holds_and_swipes() {
     let o = play(
         Board::new(&[]),
-        "- tap: basic[2]\n- tap: enemy[n + 1]\n- tap: next_room\n- tap: { right: 100, top: 50 }\n- hold: basic[1]\n  seconds: 2\n- swipe: enemy[1]\n- swipe: enemy[1]\n  dir: right\n- swipe: basic[1]\n  to: basic[2]\n  seconds: 1\n- key: F4",
+        "- tap: basic[2]\n- tap: enemy[n + 1]\n- tap: next_room\n- tap: { right: 100, top: 50 }\n- hold: basic[1]\n  seconds: 2\n- swipe: enemy[1]\n  to: enemy[3]\n- swipe: basic[1]\n  to: basic[2]\n  seconds: 1\n- key: F4",
     );
     assert_eq!(finished(&o), "Finished.");
-    assert_eq!(o.done, ["400,640", "835,300", "640,360", "1180,50", "200,640 for 2", "swipe 835,370 to 835,230", "swipe 782,300 to 888,300", "swipe 200,640 to 400,640", "key f4"]);
+    assert_eq!(o.done, ["400,640", "835,300", "640,360", "1180,50", "200,640 for 2", "swipe 835,300 to 1175,300", "swipe 200,640 to 400,640", "key f4"]);
+    // Areas are for looking, not for tapping, even when a formula names one.
+    let o = play(Board::new(&[]), "- tap: =\"hero_skill\"");
+    assert_eq!(failed(&o).2, "'hero_skill' is an area, but an image or point is needed here.");
 }
 
 #[test]
@@ -182,20 +185,6 @@ fn repeating() {
     assert_eq!((finished(&o), o.done.len()), ("Finished.", 5));
     let o = play(Board::new(&[]), "- repeat: =runs - 1\n  tap: [3, 3]\n- repeat: 0\n  tap: [4, 4]");
     assert_eq!(o.done, ["3,3", "3,3"]);
-    let o = play(Board::new(&[]), "- repeat: 2\n  do:\n    - repeat: 5\n      do:\n        - tap: [1, 1]\n        - break\n- tap: [2, 2]");
-    assert_eq!(o.done, ["1,1", "1,1", "2,2"], "break leaves the innermost repeat");
-}
-
-#[test]
-fn picking() {
-    // rewards: 1 shield, 2 crown, 3 crown and potion
-    let b = || Board::new(&[("shield", 320, 320), ("crown", 670, 320), ("crown", 1020, 320), ("potion", 1020, 400)]);
-    let o = play(b(), "- pick: 2\n  from: reward\n  best: [sword, crown, shield]");
-    assert_eq!(o.done, ["775,475", "1125,475"]);
-    let o = play(b(), "- pick: 2\n  from: reward\n  best: [[crown, potion], shield]\n  skip: [sword]");
-    assert_eq!(o.done, ["1125,475", "425,475"]);
-    let o = play(b(), "- pick: 3\n  from: reward\n  best: [crown, shield]\n  skip: [potion]");
-    assert_eq!(o.done, ["775,475", "425,475", "1125,475"], "a place to avoid is only taken last");
 }
 
 fn with_rules(rules: &str) -> TempGame {

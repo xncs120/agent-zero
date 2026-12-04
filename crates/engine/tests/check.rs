@@ -45,7 +45,7 @@ fn the_sample_games_have_no_problems() {
 fn typos_get_suggestions() {
     let g = game("fgo");
     expect(&g, "- tapp: attack", &["1: There is no step called 'tapp'. Did you mean 'tap'?"]);
-    expect(&g, "- tap: atack", &["1: No image, point or area is called 'atack'. Did you mean 'attack'?"]);
+    expect(&g, "- tap: atack", &["1: No image or point is called 'atack'. Did you mean 'attack'?"]);
     expect(&g, "- wait_for: reslt", &["1: There is no image called 'reslt'. Did you mean 'result'?"]);
     expect(&g, "- wait_for: result\n  timout: 30", &["2: 'timout' does not belong to 'wait_for'. Did you mean 'timeout'?"]);
     expect(&g, "- repeat: rnu\n  wait: 1", &["1: 'rnu' is not known here. Did you mean 'run'?"]);
@@ -57,10 +57,11 @@ fn typos_get_suggestions() {
 #[test]
 fn removed_steps_are_named() {
     let g = game("fgo");
-    for step in ["- if: run == 1\n  tap: attack", "- loop:\n    - see: attack\n      tap: attack", "- log: hi", "- set: { run: 1 }", "- code: |\n    x = 1;", "- each: [1, 2]\n  wait: 1", "- remember: card[1]"] {
+    for step in ["- if: run == 1\n  tap: attack", "- loop:\n    - see: attack\n      tap: attack", "- log: hi", "- set: { run: 1 }", "- code: |\n    x = 1;", "- each: [1, 2]\n  wait: 1", "- remember: card[1]", "- break", "- pick: [a, b]"] {
         let word = step[2..].split(':').next().unwrap();
         expect(&g, step, &[&format!("1: The step '{word}' no longer exists. Delete it.")]);
     }
+    expect(&g, "- repeat: 3\n  do:\n    - break", &["3: The step 'break' no longer exists. Delete it."]);
     // Own steps are gone with actions.yaml: a game's old step names are unknown now.
     expect(&g, "- skill: { servant: 1, n: 3 }", &["1: There is no step called 'skill'."]);
     // Formulas can't act any more, only look.
@@ -95,11 +96,6 @@ fn more_step_mistakes() {
     let g = game("fgo");
     expect(&g, "- repeat: 3", &["What to do is missing here."]);
     expect(&g, "- repeat: 3\n  do:\n    - wait: 1\n  tap: attack", &["4: 'tap' can't stand next to 'do'."]);
-    expect(&g, "- pick: 1\n  from: card", &["'pick' needs 'best'"]);
-    expect(&g, "- pick: 1\n  from: wave_number\n  best: [buster]", &["'wave_number' must be a simple list of areas."]);
-    expect(&g, "- pick: 1\n  from: card\n  best: [[weak, bustr], arts]", &["There is no image called 'bustr'. Did you mean 'buster'?"]);
-    expect(&g, "- break", &["'break' only works inside repeat."]);
-    expect(&g, "- repeat: 3\n  do:\n    - break", &[]);
     expect(&g, "- key: F25", &["'F25' is not a key."]);
     expect(&g, "- key: v\n  seconds: 0.5", &[]);
     expect(&g, "- wait: -1", &["The waiting time must be at least 0."]);
@@ -107,8 +103,14 @@ fn more_step_mistakes() {
     expect(&g, "- repeat: runs +\n  wait: 1", &["This formula can't be read `runs +`"]);
     expect(&g, "- stop: Run ${rnu} of ${runs}", &["'rnu' is not known here. Did you mean 'run'?"]);
     expect(&g, "- stop: Run ${run", &["A } is missing after ${."]);
-    expect(&g, "- swipe: attack", &["Swipe across an area, or add 'to' for the end point."]);
-    expect(&g, "- swipe: support_list\n  dir: sideways", &["'dir' must be up, down, left or right."]);
+    expect(&g, "- swipe: attack", &["Add 'to': where the swipe ends."]);
+    expect(&g, "- swipe: next\n  to: card[2]\n  seconds: 1", &[]);
+    expect(&g, "- swipe: next\n  to: quest\n  dir: up", &["'dir' does not belong to 'swipe'."]);
+    // Areas are for looking, not targets.
+    expect(&g, "- swipe: support_list\n  to: next", &["'support_list' is an area, but an image or point is needed here."]);
+    expect(&g, "- tap: wave_number", &["'wave_number' is an area, but an image or point is needed here."]);
+    expect(&g, "- hold: support_list", &["'support_list' is an area"]);
+    expect(&g, "- wait_still: support_list\n- repeat: 2\n  until: see(attack, support_list)\n  wait: 1", &[]);
     expect(&g, "- run: test", &["A script can't run itself."]);
     expect(&g, "- run: farm\n  with: { runs: 2 }", &[]);
     expect(&g, "-", &["A step is missing here."]);

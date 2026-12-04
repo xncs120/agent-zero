@@ -12,7 +12,8 @@ import ImageStage from "./ImageStage.vue";
 import ModalBox from "./ModalBox.vue";
 
 type Kind = "image" | "point" | "area";
-const props = defineProps<{ game: string; kinds: Kind[]; name?: string }>();
+/** `replace`: picking an existing point or area again, so it replaces the old one unless added to its list. */
+const props = defineProps<{ game: string; kinds: Kind[]; name?: string; replace?: boolean }>();
 const emit = defineEmits<{ close: []; saved: [name: string] }>();
 const b = useBackend();
 
@@ -23,7 +24,7 @@ const picture = usePicture();
 const selection = ref<Rect | null>(null);
 const name = ref(props.name ?? "");
 const near = ref(true);
-const append = ref(true);
+const append = ref(!props.replace);
 const problem = ref("");
 const busy = ref(false);
 const taken = shallowRef<{ images: string[]; points: string[]; areas: string[] }>({ images: [], points: [], areas: [] });
